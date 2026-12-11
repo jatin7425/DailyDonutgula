@@ -1,0 +1,20 @@
+name = "daily-gemini-web"
+main = ".open-next/worker.js"
+compatibility_date = "2026-12-09"
+compatibility_flags = ["nodejs_compat"]
+upload_source_maps = true
+
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+[[services]]
+binding = "WORKER_SELF_REFERENCE"
+service = "daily-gemini-web"
+
+[vars]
+NEXT_PUBLIC_SITE_URL = "https://dailygemini.com"
+NEXT_PUBLIC_API_URL = "https://daily-gemini-api.YOUR_SUBDOMAIN.workers.dev"
+
+[observability]
+enabled = true

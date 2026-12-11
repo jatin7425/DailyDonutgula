@@ -1,0 +1,9 @@
+node_modules
+.next
+.open-next
+.env*
+.dev.vars
+.wrangler
+out
+.DS_Store
+*.tsbuildinfo

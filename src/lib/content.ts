@@ -1,0 +1,25 @@
+export type Section = 'news' | 'stories';
+export type Status = 'Draft' | 'In Review' | 'Published' | 'Archived';
+export type Article = {
+  id: string;
+  title: string;
+  slug: string;
+  subtitle: string;
+  excerpt: string;
+  category: string;
+  type: Section;
+  label?: string;
+  tags?: string[];
+  seoTitle?: string;
+  seoDescription?: string;
+  canonicalUrl?: string;
+  author: string;
+  date: string;
+  readTime: string;
+  image: string;
+  imageAlt: string;
+  featured?: boolean;
+  trending?: boolean;
+  views: number;
+  content: string[];
+};

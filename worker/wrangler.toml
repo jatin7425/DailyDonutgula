@@ -1,0 +1,21 @@
+name = "daily-gemini-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-09"
+compatibility_flags = ["nodejs_compat"]
+
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "daily-gemini-media"
+
+[[d1_databases]]
+binding = "NEWSLETTER_DB"
+database_name = "daily-gemini-newsletter"
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+FIREBASE_PROJECT_ID = "blog-test-4a89c"
+ALLOWED_ORIGIN = "http://localhost:3000"
+
+[observability]
+enabled = true

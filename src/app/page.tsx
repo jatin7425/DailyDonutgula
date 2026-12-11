@@ -1,0 +1,23 @@
+import Link from 'next/link';
+import { ArrowRight, ArrowUpRight, Clock3 } from 'lucide-react';
+import ArticleCard from '@/components/ArticleCard';
+import NewsletterForm from '@/components/NewsletterForm';
+import { getArticles, getSiteSettings } from '@/lib/api';
+
+export const dynamic='force-dynamic';
+export default async function Home(){
+  const [live,settings]=await Promise.all([getArticles({limit:50}),getSiteSettings()]);
+  const source=live;
+  const lead=source.find(a=>a.type==='news'&&a.featured)||source.find(a=>a.type==='news');
+  const topStory=source.find(a=>a.type==='stories'&&a.featured)||source.find(a=>a.type==='stories');
+  const news=source.filter(a=>a.type==='news'&&a.id!==lead?.id);
+  const stories=source.filter(a=>a.type==='stories'&&a.id!==topStory?.id);
+  return <>
+    <section className="home-intro page-wrap"><div className="intro-kicker"><span className="live-dot"/> {settings.homeKicker} <span>—</span> FRESH PERSPECTIVES</div><h1>{settings.homeTitle.split('\n').map((line,index)=><span key={index}>{index>0&&<br/>}{line}{index===0&&settings.homeTitle.includes('\n')&&<br/>}</span>)}</h1><p className="intro-deck">{settings.homeDescription}</p></section>
+    {lead&&<section className="lead-story page-wrap"><Link className="lead-image" href={`/news/${lead.slug}`}><img src={lead.image} alt={lead.imageAlt}/><span className="image-note"><span>01</span> FIELD NOTES · {lead.category.toUpperCase()}</span></Link><div className="lead-copy"><div className="eyebrow"><span className="red-mark"/> TOP STORY <span>·</span> {lead.category.toUpperCase()}</div><h2><Link href={`/news/${lead.slug}`}>{lead.title}</Link></h2><p>{lead.excerpt}</p><div className="lead-meta"><span>By <b>{lead.author}</b></span><span><Clock3 size={14}/> {lead.readTime}</span></div><Link className="text-link" href={`/news/${lead.slug}`}>Read the story <ArrowRight size={16}/></Link></div></section>}
+    {news.length>0&&<section className="section-block page-wrap"><div className="section-heading"><div><span className="section-index">01 / THE WORLD, IN FOCUS</span><h2>Latest <em>news</em></h2></div><Link className="text-link" href="/news">All news <ArrowRight size={16}/></Link></div><div className="card-grid three">{news.slice(0,3).map(a=><ArticleCard key={a.id} article={a}/>)}</div></section>}
+    {settings.showTrending&&source.some(a=>a.trending)&&<section className="trend-band"><div className="trend-inner page-wrap"><div className="trend-heading"><span className="section-index">THE SIGNAL</span><h2>What’s <em>moving</em></h2><p>Stories gaining momentum right now.</p><Link className="text-link" href="/news">Explore the latest <ArrowRight size={16}/></Link></div><div className="trend-list">{source.filter(a=>a.trending).slice(0,3).map((a,i)=><Link className="trend-item" href={`/${a.type}/${a.slug}`} key={a.id}><span className="trend-number">0{i+1}</span><span className="trend-text"><span className="eyebrow">{a.type==='news'?'NEWS':'STORIES'} · {a.category}</span><b>{a.title}</b><small>{a.readTime} <i>·</i> {a.author}</small></span><ArrowUpRight size={17}/></Link>)}</div></div></section>}
+    {topStory&&<section className="section-block page-wrap stories-home"><div className="section-heading"><div><span className="section-index">02 / BEYOND THE HEADLINES</span><h2>Stories to <em>stay with you.</em></h2></div><Link className="text-link" href="/stories">All stories <ArrowRight size={16}/></Link></div><div className="featured-story-row"><Link href={`/stories/${topStory.slug}`} className="story-feature-image"><img src={topStory.image} alt={topStory.imageAlt}/><span className="story-stamp">A {settings.publicationName.toUpperCase()}<br/>ORIGINAL</span></Link><div className="story-feature-copy"><span className="eyebrow">{topStory.category.toUpperCase()} <span>·</span> {topStory.label?.toUpperCase()}</span><h3><Link href={`/stories/${topStory.slug}`}>{topStory.title}</Link></h3><p>{topStory.excerpt}</p><div className="byline"><span>{topStory.author}</span><i>·</i><span>{topStory.readTime}</span></div><Link className="text-link" href={`/stories/${topStory.slug}`}>Read this story <ArrowRight size={16}/></Link></div></div>{stories.length>0&&<div className="card-grid three story-grid">{stories.slice(0,3).map(a=><ArticleCard key={a.id} article={a}/>)}</div>}</section>}
+    {settings.showNewsletter&&<section className="newsletter-band"><div className="newsletter-inner page-wrap"><div><span className="section-index">A NOTE FROM OUR EDITORS</span><h2>{settings.newsletterHeading}</h2><p>{settings.newsletterDescription}</p></div><div className="newsletter-signup"><NewsletterForm publicationName={settings.publicationName}/><small>Join the list for the first edition.</small></div></div></section>}
+  </>
+}

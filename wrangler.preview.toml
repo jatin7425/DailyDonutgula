@@ -1,0 +1,16 @@
+name = "daily-gemini-web-preview"
+main = ".open-next/worker.js"
+compatibility_date = "2026-12-09"
+compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = ".open-next/assets"
+binding = "ASSETS"
+
+[[services]]
+binding = "WORKER_SELF_REFERENCE"
+service = "daily-gemini-web-preview"
+
+[vars]
+NEXT_PUBLIC_SITE_URL = "http://localhost:8787"
+NEXT_PUBLIC_API_URL = "http://localhost:8788"
