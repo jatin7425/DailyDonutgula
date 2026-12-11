@@ -60,7 +60,7 @@ API Worker configuration:
 | Variable | Storage | Purpose |
 | --- | --- | --- |
 | `FIREBASE_PROJECT_ID` | Wrangler variable | Firestore project identifier. |
-| `ALLOWED_ORIGIN` | Wrangler variable | Allowed browser origin, such as `https://dailygemini.com`. |
+| `ALLOWED_ORIGIN` | Wrangler variable | Comma-separated allowlist of browser origins, such as `https://dailygemini.com`. |
 | `FIREBASE_SERVICE_ACCOUNT` | Worker secret | Google service account JSON used only by the API Worker. |
 | `ADMIN_API_KEY` | Worker secret | Bootstrap Super Admin access key. |
 

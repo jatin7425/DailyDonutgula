@@ -476,7 +476,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
 const worker={ async fetch(request: Request, env: Env) {
   if(new URL(request.url).pathname==='/mcp')return handleMcpRequest(request,env);
-  const cors = { 'access-control-allow-origin':env.ALLOWED_ORIGIN || 'http://localhost:3000', 'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-allow-headers':'content-type,x-admin-key,authorization,mcp-protocol-version,mcp-session-id,last-event-id', 'access-control-max-age':'86400', vary:'Origin' };
+  const origin=request.headers.get('origin');
+  const allowedOrigins=(env.ALLOWED_ORIGIN||'http://localhost:3000').split(',').map(value=>value.trim()).filter(Boolean);
+  const cors = { ...(origin&&allowedOrigins.includes(origin)?{'access-control-allow-origin':origin}:{}), 'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-allow-headers':'content-type,x-admin-key,authorization,mcp-protocol-version,mcp-session-id,last-event-id', 'access-control-max-age':'86400', vary:'Origin' };
   try {
     const response = await handle(request,env), headers = new Headers(response.headers);
     for (const [key,value] of Object.entries(cors)) headers.set(key,value);

@@ -15,7 +15,7 @@ migrations_dir = "migrations"
 
 [vars]
 FIREBASE_PROJECT_ID = "blog-test-4a89c"
-ALLOWED_ORIGIN = "https://dailygemini.com"
+ALLOWED_ORIGIN = "https://dailygemini.com,https://daily-gemini-web.jatinvishwakarma4310.workers.dev"
 
 [observability]
 enabled = true
