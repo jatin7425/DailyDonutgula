@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler } from 'agents/mcp/server';
+import OAuthProvider, { AuthorizationError, authorizationErrorRedirect, type OAuthHelpers, type OAuthResourceContext } from '@cloudflare/workers-oauth-provider';
 import { z } from 'zod';
 
 export interface Env {
@@ -8,6 +9,11 @@ export interface Env {
   FIREBASE_SERVICE_ACCOUNT: string;
   ADMIN_API_KEY: string;
   ALLOWED_ORIGIN: string;
+  GOOGLE_ALLOWED_EMAIL: string;
+  GOOGLE_OAUTH_CLIENT_ID: string;
+  GOOGLE_OAUTH_CLIENT_SECRET: string;
+  OAUTH_KV: KVNamespace;
+  OAUTH_PROVIDER: OAuthHelpers;
   MEDIA: R2Bucket;
   NEWSLETTER_DB: D1Database;
 }
@@ -20,6 +26,10 @@ type FirestoreDocument = { name: string; fields?: Record<string, any>; createTim
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const allowedStatuses = ['Draft', 'In Review', 'Published', 'Archived'];
+const MCP_ISSUER = 'https://daily-gemini-api.jatinvishwakarma4310.workers.dev';
+const MCP_RESOURCE = `${MCP_ISSUER}/mcp`;
+const MCP_ACCESS_SCOPE = 'mcp:access';
+const GOOGLE_REDIRECT_URI = `${MCP_ISSUER}/oauth/google/callback`;
 let tokenCache: { token: string; expiresAt: number } | undefined;
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
@@ -159,21 +169,133 @@ function mcpServerFor(authInfo:any) {
   return server;
 }
 const mcpHandler = createMcpHandler(({authInfo})=>mcpServerFor(authInfo),{corsOptions:{headers:'Authorization, Content-Type, Accept, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID',exposeHeaders:'MCP-Session-Id'}});
-async function handleMcpRequest(request:Request,env:Env):Promise<Response>{
-  if(request.method==='OPTIONS')return mcpHandler.fetch(request);
-  const token=(request.headers.get('authorization')||'').match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  if(!token)return new Response(JSON.stringify({error:'A workspace key is required in the Authorization: Bearer header.'}),{status:401,headers:{'content-type':'application/json; charset=utf-8','www-authenticate':'Bearer'}});
-  const headers=new Headers(request.headers);headers.set('x-admin-key',token);
-  try{
-    const user=await requireAdmin(request,env,token);
-    const authInfo={token,clientId:user.id,scopes:user.mcpPermissions||[],extra:{user,env}};
-    return mcpHandler.fetch(request,{authInfo});
-  }catch(error){
-    const status=error instanceof HttpError?error.status:500;
-    const message=status===401?'Invalid or inactive workspace key.':status===403?error instanceof Error?error.message:'MCP access denied.':'MCP authentication failed.';
-    return new Response(JSON.stringify({error:message}),{status,headers:{'content-type':'application/json; charset=utf-8',...(status===401?{'www-authenticate':'Bearer'}:{})}});
+type OAuthMcpProps = { user: EditorialUser };
+type GoogleUserInfo = { sub: string; email: string; email_verified: boolean; name?: string };
+const mcpScopes = [MCP_ACCESS_SCOPE];
+const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+
+function oauthConsentPage(description: Awaited<ReturnType<OAuthHelpers['describeConsent']>>, handle: string) {
+  const name = escapeHtml(description.clientName);
+  const clientDomain = description.clientDomain
+    ? `Published by <strong>${escapeHtml(description.clientDomain)}</strong>.`
+    : 'This client is not verified by a published domain.';
+  const scopes = description.scope.map(scope =>
+    `<label><input type="checkbox" name="scope" value="${escapeHtml(scope)}" checked> ${escapeHtml(scope === MCP_ACCESS_SCOPE ? 'Full editorial workspace access (Super Admin)' : scope)}</label>`
+  ).join('<br>');
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize Daily Donutgula</title><body style="font:16px system-ui;max-width:560px;margin:10vh auto;padding:24px;color:#18241f"><h1>Connect to Daily Donutgula?</h1><p>${clientDomain}</p><p>Tokens will be sent to <strong>${escapeHtml(description.redirectHost)}</strong>.</p>${description.redirectIsLoopback ? '<p><strong>This sends access to an app on your computer.</strong></p>' : ''}<form method="post"><input type="hidden" name="handle" value="${escapeHtml(handle)}"><p><strong>${name} requests:</strong></p>${scopes}<p><button name="decision" value="approve">Continue with Google</button> <button name="decision" value="deny">Deny</button></p></form></body></html>`;
+}
+
+async function handleOAuthAuthorize(request: Request, env: Env): Promise<Response> {
+  const oauth = env.OAUTH_PROVIDER;
+  try {
+    if (request.method === 'GET') {
+      const authRequest = await oauth.parseAuthRequest(request);
+      const description = await oauth.describeConsent(authRequest);
+      const consent = await oauth.beginConsent(authRequest);
+      consent.headers.set('content-type', 'text/html; charset=utf-8');
+      return new Response(oauthConsentPage(description, consent.handle), { headers: consent.headers });
+    }
+    if (request.method === 'POST') {
+      const form = await request.formData();
+      const handle = String(form.get('handle') || '');
+      if (form.get('decision') !== 'approve' || !form.getAll('scope').map(String).includes(MCP_ACCESS_SCOPE)) {
+        const denied = await oauth.denyConsent(request, handle);
+        return new Response(null, { status: 302, headers: denied.headers });
+      }
+      const approved = await oauth.approveConsent(request, handle, { scope: mcpScopes });
+      const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
+      const upstream = await oauth.beginUpstream(approved.request, { data: { verifier }, headers: approved.headers });
+      const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
+      const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+      googleUrl.search = new URLSearchParams({
+        client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+        redirect_uri: GOOGLE_REDIRECT_URI,
+        response_type: 'code',
+        scope: 'openid email profile',
+        state: upstream.state,
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        prompt: 'select_account'
+      }).toString();
+      upstream.headers.set('location', googleUrl.toString());
+      return new Response(null, { status: 302, headers: upstream.headers });
+    }
+    return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, POST' } });
+  } catch (error) {
+    if (error instanceof AuthorizationError) {
+      if (error.redirectTo) return Response.redirect(error.redirectTo, 302);
+      return new Response(escapeHtml(error.description), { status: 400, headers: { 'content-type': 'text/plain; charset=utf-8' } });
+    }
+    throw error;
   }
 }
+
+async function handleGoogleOAuthCallback(request: Request, env: Env): Promise<Response> {
+  const { request: authRequest, data, headers } = await env.OAUTH_PROVIDER.finishUpstream<{ verifier: string }>(request);
+  const callback = new URL(request.url);
+  if (callback.searchParams.has('error')) {
+    headers.set('location', authorizationErrorRedirect(authRequest, 'access_denied'));
+    return new Response(null, { status: 302, headers });
+  }
+  const code = callback.searchParams.get('code');
+  if (!code || !env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) {
+    return new Response('Google OAuth is not configured correctly.', { status: 503, headers });
+  }
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: env.GOOGLE_OAUTH_CLIENT_ID,
+      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
+      code,
+      code_verifier: data.verifier,
+      grant_type: 'authorization_code',
+      redirect_uri: GOOGLE_REDIRECT_URI
+    })
+  });
+  if (!tokenResponse.ok) return new Response('Google sign-in failed. Please try again.', { status: 502, headers });
+  const token = await tokenResponse.json() as { access_token?: string };
+  if (!token.access_token) return new Response('Google sign-in failed. Please try again.', { status: 502, headers });
+  const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { authorization: `Bearer ${token.access_token}` }
+  });
+  if (!profileResponse.ok) return new Response('Could not verify the Google account.', { status: 502, headers });
+  const profile = await profileResponse.json() as GoogleUserInfo;
+  const allowedEmail = env.GOOGLE_ALLOWED_EMAIL.trim().toLowerCase();
+  if (!profile.sub || profile.email_verified !== true || profile.email?.trim().toLowerCase() !== allowedEmail) {
+    headers.set('location', authorizationErrorRedirect(authRequest, 'access_denied'));
+    return new Response(null, { status: 302, headers });
+  }
+  const user: EditorialUser = {
+    id: profile.sub,
+    name: profile.name || profile.email,
+    email: profile.email,
+    role: 'Super Admin'
+  };
+  const result = await env.OAUTH_PROVIDER.completeAuthorization({
+    request: authRequest,
+    userId: user.id,
+    metadata: {},
+    scope: authRequest.scope,
+    props: { user } satisfies OAuthMcpProps
+  });
+  headers.set('location', result.redirectTo);
+  return new Response(null, { status: 302, headers });
+}
+
+const mcpOAuthHandler = {
+  fetch(request: Request, env: Env, context: ExecutionContext) {
+    const oauthContext = context as OAuthResourceContext<OAuthMcpProps>;
+    return mcpHandler.fetch(request, {
+      authInfo: {
+        token: oauthContext.auth.token,
+        clientId: oauthContext.auth.clientId || oauthContext.props.user.id,
+        scopes: oauthContext.auth.scope,
+        extra: { user: oauthContext.props.user, env }
+      }
+    });
+  }
+};
 function validateArticle(body: Data, partial = false): Record<string, string> {
   const errors: Record<string, string> = {};
   if (!partial || 'title' in body) if (typeof body.title !== 'string' || body.title.trim().length < 3 || body.title.length > 180) errors.title = 'Title must be between 3 and 180 characters.';
@@ -475,7 +597,6 @@ async function handle(request: Request, env: Env): Promise<Response> {
 }
 
 const worker={ async fetch(request: Request, env: Env) {
-  if(new URL(request.url).pathname==='/mcp')return handleMcpRequest(request,env);
   const origin=request.headers.get('origin');
   const allowedOrigins=(env.ALLOWED_ORIGIN||'http://localhost:3000').split(',').map(value=>value.trim()).filter(Boolean);
   const cors = { ...(origin&&allowedOrigins.includes(origin)?{'access-control-allow-origin':origin}:{}), 'access-control-allow-methods':'GET,POST,PUT,PATCH,DELETE,OPTIONS', 'access-control-allow-headers':'content-type,x-admin-key,authorization,mcp-protocol-version,mcp-session-id,last-event-id', 'access-control-max-age':'86400', vary:'Origin' };
@@ -489,4 +610,37 @@ const worker={ async fetch(request: Request, env: Env) {
     return new Response(result.body,{status:result.status,headers});
   }
 } };
-export default worker;
+const defaultHandler = {
+  fetch(request: Request, env: Env) {
+    const path = new URL(request.url).pathname;
+    if (path === '/authorize') return handleOAuthAuthorize(request, env);
+    if (path === '/oauth/google/callback') return handleGoogleOAuthCallback(request, env);
+    return worker.fetch(request, env);
+  }
+};
+
+export default new OAuthProvider<Env>({
+  apiRoute: '/mcp',
+  apiHandler: mcpOAuthHandler,
+  defaultHandler,
+  authorizeEndpoint: `${MCP_ISSUER}/authorize`,
+  tokenEndpoint: `${MCP_ISSUER}/oauth/token`,
+  clientRegistrationEndpoint: `${MCP_ISSUER}/oauth/register`,
+  scopesSupported: mcpScopes,
+  requiredScopes: mcpScopes,
+  clientIdMetadataDocumentEnabled: true,
+  resourceMetadata: {
+    resource: MCP_RESOURCE,
+    authorization_servers: [MCP_ISSUER],
+    resource_name: 'Daily Donutgula MCP'
+  },
+  resolveExternalToken: async ({ token, request, env }) => {
+    try {
+      const user = await requireAdmin(request, env, token);
+      return { props: { user }, audience: MCP_RESOURCE };
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 401) return null;
+      throw error;
+    }
+  }
+});

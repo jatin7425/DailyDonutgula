@@ -15,7 +15,7 @@ const mcpPermissionOptions=[['articles:read','Read published articles'],['articl
 const mcpClients=[
   {name:'Claude',mark:'C',url:'https://claude.ai/settings/connectors',step:'Customize → Connectors → Add custom connector. Choose API key and send it as Authorization: Bearer.'},
   {name:'ChatGPT',mark:'GPT',url:'https://chatgpt.com/',step:'Open Plugins → + → Add custom MCP server. Enter the endpoint and configure the server authentication.'},
-  {name:'Gemini',mark:'G',url:'https://gemini.google.com/devmode',step:'Open Developer Mode to create a custom MCP app. This server currently uses a workspace Bearer key; Google’s documented authenticated setup uses pre-registered OAuth, so direct Gemini authentication needs OAuth support added first.'},
+  {name:'Gemini',mark:'G',url:'https://gemini.google.com/devmode',step:'Add the remote MCP server with OAuth. Sign in with the allowed Google account and approve access; workspace keys are not supported by Gemini.'},
   {name:'Grok',mark:'X',url:'https://grok.com/connectors',step:'Choose New Connector → Custom, then enter the endpoint and complete authentication.'},
 ] as const;
 const emptyDraft = ():Draft => ({ id:'',type:'news',slug:'',title:'',subtitle:'',excerpt:'',category:'',author:'',date:'',readTime:'5 min read',image:'',imageAlt:'',tags:[],seoTitle:'',seoDescription:'',canonicalUrl:'',featured:false,trending:false,views:0,content:[],status:'Draft' });

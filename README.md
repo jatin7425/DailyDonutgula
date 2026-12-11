@@ -66,12 +66,12 @@ API Worker configuration:
 
 The API key is sent in the `x-admin-key` header and held in browser `sessionStorage` for the current tab session. This is a lightweight editorial access mechanism, not user identity management or Firebase Authentication. Distribute team keys privately and rotate them if exposed. Cloudflare Worker secrets must never be prefixed with `NEXT_PUBLIC_`.
 
-Reader analytics use a random first-party tab session ID in `sessionStorage`, then store only a keyed pseudonymous value in D1. They record one view per article per tab session, active time, maximum scroll depth, device category, approximate country, and referring website host. IP addresses, full referrer URLs, and raw user-agent strings are not stored. Review the 7, 30, and 90 day reports in the admin workspace. MCP clients connect to the API Worker at `/mcp` with a workspace key in the Bearer header. Grant individual tools from Team → MCP permissions; the MCP server lists and enforces only the selected grants.
+Reader analytics use a random first-party tab session ID in `sessionStorage`, then store only a keyed pseudonymous value in D1. They record one view per article per tab session, active time, maximum scroll depth, device category, approximate country, and referring website host. IP addresses, full referrer URLs, and raw user-agent strings are not stored. Review the 7, 30, and 90 day reports in the admin workspace. The MCP endpoint supports OAuth 2.1 for Gemini, restricted to `GOOGLE_ALLOWED_EMAIL`, and legacy workspace Bearer keys for compatible clients. Bearer keys retain their individual Team → MCP permissions; the allowlisted Google account receives Super Admin access.
 
 ## API surface
 
 - `GET /api/health`
-- `POST /mcp` Streamable HTTP MCP endpoint; authenticate with `Authorization: Bearer <workspace-key>`
+- `POST /mcp` Streamable HTTP MCP endpoint; authenticate with OAuth 2.1 or, for compatible clients, `Authorization: Bearer <workspace-key>`
 - `GET /api/articles` with `type`, `category`, `search`, `limit`, and opaque `cursor` parameters
 - `GET /api/articles/:slug` for published articles
 - `POST /api/newsletter`
@@ -87,7 +87,7 @@ The API enforces role permissions server-side. Authors can only access their own
 1. Configure Firestore, publish `firestore.rules` and `firestore.indexes.json`. The rules deny all direct client access; only the API Worker service account accesses Firestore. Collections are created as documents are added.
    To publish the checked-in Firestore indexes, sign in with a Google account that can manage this project and run `npx firebase-tools deploy --only firestore:indexes --project YOUR_FIREBASE_PROJECT_ID`.
 2. Create the `daily-gemini-media` R2 bucket and `daily-gemini-newsletter` D1 database. Set the D1 ID and production API Worker values in `worker/wrangler.toml`.
-3. Add `FIREBASE_SERVICE_ACCOUNT` and `ADMIN_API_KEY` as Worker secrets, set `FIREBASE_PROJECT_ID` and production `ALLOWED_ORIGIN`, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
+3. Add `FIREBASE_SERVICE_ACCOUNT`, `ADMIN_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as Worker secrets. Set `FIREBASE_PROJECT_ID`, `GOOGLE_ALLOWED_EMAIL`, and production `ALLOWED_ORIGIN`; configure the Google OAuth web client redirect URI as `https://daily-gemini-api.jatinvishwakarma4310.workers.dev/oauth/google/callback`. Create and bind the `OAUTH_KV` namespace, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
 4. Replace the sample API hostname in `wrangler.toml` with the deployed API Worker URL, then deploy the Next.js site with `npm run deploy`. The deploy script sets the production site and API URLs explicitly so local `.env.local` values cannot be bundled into the browser.
 5. Sign into `/jatin-admin` with the bootstrap key, then issue individual team keys. The workspace never creates Firebase Authentication accounts or emails keys.
 

@@ -1,7 +1,7 @@
 name = "daily-gemini-api"
 main = "src/index.ts"
 compatibility_date = "2026-12-09"
-compatibility_flags = ["nodejs_compat"]
+compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
 [[r2_buckets]]
 binding = "MEDIA"
@@ -16,6 +16,11 @@ migrations_dir = "migrations"
 [vars]
 FIREBASE_PROJECT_ID = "blog-test-4a89c"
 ALLOWED_ORIGIN = "https://dailygemini.com,https://daily-gemini-web.jatinvishwakarma4310.workers.dev"
+GOOGLE_ALLOWED_EMAIL = "jatinvishwakarma4310@gmail.com"
+
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "6eeb7ead3d2240c19e9086c1fd17bab0"
 
 [observability]
 enabled = true
