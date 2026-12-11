@@ -61,16 +61,14 @@ API Worker configuration:
 | --- | --- | --- |
 | `FIREBASE_PROJECT_ID` | Wrangler variable | Firestore project identifier. |
 | `ALLOWED_ORIGIN` | Wrangler variable | Comma-separated allowlist of browser origins, such as `https://dailygemini.com`. |
-| `GOOGLE_ALLOWED_EMAIL` | Wrangler variable | Google account permitted to authorize MCP access. |
-| `MCP_PUBLIC_URL` | Wrangler variable | Canonical API Worker origin; OAuth issuer, MCP resource, and Google callback are derived from it. |
+| `MCP_PUBLIC_URL` | Wrangler variable | Canonical API Worker origin; OAuth issuer, MCP resource, and endpoints are derived from it. |
 | `OAUTH_KV` | KV namespace binding | OAuth client registrations, grants, and tokens. |
 | `FIREBASE_SERVICE_ACCOUNT` | Worker secret | Google service account JSON used only by the API Worker. |
 | `ADMIN_API_KEY` | Worker secret | Bootstrap Super Admin access key. |
-| `GOOGLE_OAUTH_CLIENT_ID` / `GOOGLE_OAUTH_CLIENT_SECRET` | Worker secrets | Google OAuth web client credentials. |
 
 The API key is sent in the `x-admin-key` header and held in browser `sessionStorage` for the current tab session. This is a lightweight editorial access mechanism, not user identity management or Firebase Authentication. Distribute team keys privately and rotate them if exposed. Cloudflare Worker secrets must never be prefixed with `NEXT_PUBLIC_`.
 
-Reader analytics use a random first-party tab session ID in `sessionStorage`, then store only a keyed pseudonymous value in D1. They record one view per article per tab session, active time, maximum scroll depth, device category, approximate country, and referring website host. IP addresses, full referrer URLs, and raw user-agent strings are not stored. Review the 7, 30, and 90 day reports in the admin workspace. The MCP endpoint supports OAuth 2.1 for Gemini, restricted to `GOOGLE_ALLOWED_EMAIL`, and legacy workspace Bearer keys for compatible clients. Bearer keys retain their individual Team → MCP permissions; the allowlisted Google account receives Super Admin access.
+Reader analytics use a random first-party tab session ID in `sessionStorage`, then store only a keyed pseudonymous value in D1. They record one view per article per tab session, active time, maximum scroll depth, device category, approximate country, and referring website host. IP addresses, full referrer URLs, and raw user-agent strings are not stored. Review the 7, 30 and 90 day reports in the admin workspace. The MCP endpoint supports standard OAuth 2.1 for compatible chat clients and legacy workspace Bearer keys. During OAuth authorization, users sign in with their existing workspace key; tokens retain that user's role and MCP permissions.
 
 ## API surface
 
@@ -91,7 +89,7 @@ The API enforces role permissions server-side. Authors can only access their own
 1. Configure Firestore, publish `firestore.rules` and `firestore.indexes.json`. The rules deny all direct client access; only the API Worker service account accesses Firestore. Collections are created as documents are added.
    To publish the checked-in Firestore indexes, sign in with a Google account that can manage this project and run `npx firebase-tools deploy --only firestore:indexes --project YOUR_FIREBASE_PROJECT_ID`.
 2. Create the `daily-gemini-media` R2 bucket and `daily-gemini-newsletter` D1 database. Set the D1 ID and production API Worker values in `worker/wrangler.toml`.
-3. Add `FIREBASE_SERVICE_ACCOUNT`, `ADMIN_API_KEY`, `GOOGLE_OAUTH_CLIENT_ID`, and `GOOGLE_OAUTH_CLIENT_SECRET` as Worker secrets. Set `FIREBASE_PROJECT_ID`, `GOOGLE_ALLOWED_EMAIL`, `MCP_PUBLIC_URL` (the canonical HTTPS origin of the API Worker), and production `ALLOWED_ORIGIN`. Add `${MCP_PUBLIC_URL}/oauth/google/callback` as an authorized redirect URI in the Google OAuth web client. The OAuth issuer, MCP resource, endpoints, and callback are derived from `MCP_PUBLIC_URL`; MCP clients can use OAuth Client ID Metadata Documents or dynamic client registration. Do not derive the issuer from an untrusted request host. Create and bind the `OAUTH_KV` namespace, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
+3. Add `FIREBASE_SERVICE_ACCOUNT` and `ADMIN_API_KEY` as Worker secrets. Set `FIREBASE_PROJECT_ID`, `MCP_PUBLIC_URL` (the canonical HTTPS origin of the API Worker), and production `ALLOWED_ORIGIN`. The OAuth issuer, MCP resource, and endpoints are derived from `MCP_PUBLIC_URL`; MCP clients can use OAuth Client ID Metadata Documents or dynamic client registration. The app's own authorization page validates workspace keys and preserves user-specific MCP permissions. Do not derive the issuer from an untrusted request host. Create and bind the `OAUTH_KV` namespace, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
 4. Replace the sample API hostname in `wrangler.toml` with the deployed API Worker URL, then deploy the Next.js site with `npm run deploy`. The deploy script sets the production site and API URLs explicitly so local `.env.local` values cannot be bundled into the browser.
 5. Sign into `/jatin-admin` with the bootstrap key, then issue individual team keys. The workspace never creates Firebase Authentication accounts or emails keys.
 

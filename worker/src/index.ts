@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/workers-types" />
 import { McpServer } from '@modelcontextprotocol/server';
 import { createMcpHandler } from 'agents/mcp/server';
-import OAuthProvider, { AuthorizationError, authorizationErrorRedirect, type OAuthHelpers, type OAuthResourceContext } from '@cloudflare/workers-oauth-provider';
+import OAuthProvider, { AuthorizationError, type OAuthHelpers, type OAuthResourceContext } from '@cloudflare/workers-oauth-provider';
 import { z } from 'zod';
 
 export interface Env {
@@ -9,10 +9,7 @@ export interface Env {
   FIREBASE_SERVICE_ACCOUNT: string;
   ADMIN_API_KEY: string;
   ALLOWED_ORIGIN: string;
-  GOOGLE_ALLOWED_EMAIL: string;
   MCP_PUBLIC_URL: string;
-  GOOGLE_OAUTH_CLIENT_ID: string;
-  GOOGLE_OAUTH_CLIENT_SECRET: string;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   MEDIA: R2Bucket;
@@ -39,8 +36,6 @@ function mcpPublicOrigin(env: Env): string {
   }
   return url.origin;
 }
-
-function googleRedirectUri(env: Env) { return `${mcpPublicOrigin(env)}/oauth/google/callback`; }
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -180,19 +175,18 @@ function mcpServerFor(authInfo:any) {
 }
 const mcpHandler = createMcpHandler(({authInfo})=>mcpServerFor(authInfo),{corsOptions:{headers:'Authorization, Content-Type, Accept, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID',exposeHeaders:'MCP-Session-Id'}});
 type OAuthMcpProps = { user: EditorialUser };
-type GoogleUserInfo = { sub: string; email: string; email_verified: boolean; name?: string };
 const mcpScopes = [MCP_ACCESS_SCOPE];
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 
-function oauthConsentPage(description: Awaited<ReturnType<OAuthHelpers['describeConsent']>>, handle: string) {
+function oauthConsentPage(description: Awaited<ReturnType<OAuthHelpers['describeConsent']>>, handle: string, error = '') {
   const name = escapeHtml(description.clientName);
   const clientDomain = description.clientDomain
     ? `Published by <strong>${escapeHtml(description.clientDomain)}</strong>.`
     : 'This client is not verified by a published domain.';
   const scopes = description.scope.map(scope =>
-    `<label><input type="checkbox" name="scope" value="${escapeHtml(scope)}" checked> ${escapeHtml(scope === MCP_ACCESS_SCOPE ? 'Full editorial workspace access (Super Admin)' : scope)}</label>`
+    `<label><input type="checkbox" name="scope" value="${escapeHtml(scope)}" checked> ${escapeHtml(scope === MCP_ACCESS_SCOPE ? 'Access the MCP tools allowed by this workspace key' : scope)}</label>`
   ).join('<br>');
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize Daily Donutgula</title><body style="font:16px system-ui;max-width:560px;margin:10vh auto;padding:24px;color:#18241f"><h1>Connect to Daily Donutgula?</h1><p>${clientDomain}</p><p>Tokens will be sent to <strong>${escapeHtml(description.redirectHost)}</strong>.</p>${description.redirectIsLoopback ? '<p><strong>This sends access to an app on your computer.</strong></p>' : ''}<form method="post"><input type="hidden" name="handle" value="${escapeHtml(handle)}"><p><strong>${name} requests:</strong></p>${scopes}<p><button name="decision" value="approve">Continue with Google</button> <button name="decision" value="deny">Deny</button></p></form></body></html>`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Authorize Daily Donutgula</title><body style="font:16px system-ui;max-width:560px;margin:10vh auto;padding:24px;color:#18241f"><h1>Connect to Daily Donutgula?</h1><p>${clientDomain}</p><p>Tokens will be sent to <strong>${escapeHtml(description.redirectHost)}</strong>.</p>${description.redirectIsLoopback ? '<p><strong>This sends access to an app on your computer.</strong></p>' : ''}<form method="post"><input type="hidden" name="handle" value="${escapeHtml(handle)}"><p><strong>${name} requests:</strong></p>${scopes}<p><label>Workspace key<input type="password" name="workspace_key" autocomplete="current-password" required></label></p>${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}<p><button name="decision" value="approve">Sign in and authorize</button> <button name="decision" value="deny">Deny</button></p></form></body></html>`;
 }
 
 async function handleOAuthAuthorize(request: Request, env: Env): Promise<Response> {
@@ -213,22 +207,26 @@ async function handleOAuthAuthorize(request: Request, env: Env): Promise<Respons
         return new Response(null, { status: 302, headers: denied.headers });
       }
       const approved = await oauth.approveConsent(request, handle, { scope: mcpScopes });
-      const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
-      const upstream = await oauth.beginUpstream(approved.request, { data: { verifier }, headers: approved.headers });
-      const challenge = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))));
-      const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-      googleUrl.search = new URLSearchParams({
-        client_id: env.GOOGLE_OAUTH_CLIENT_ID,
-        redirect_uri: googleRedirectUri(env),
-        response_type: 'code',
-        scope: 'openid email profile',
-        state: upstream.state,
-        code_challenge: challenge,
-        code_challenge_method: 'S256',
-        prompt: 'select_account'
-      }).toString();
-      upstream.headers.set('location', googleUrl.toString());
-      return new Response(null, { status: 302, headers: upstream.headers });
+      let user: EditorialUser;
+      try {
+        user = await requireAdmin(request, env, String(form.get('workspace_key') || ''));
+      } catch (error) {
+        if (!(error instanceof HttpError) || error.status !== 401) throw error;
+        const authRequest = await oauth.parseAuthRequest(request);
+        const description = await oauth.describeConsent(authRequest);
+        const consent = await oauth.beginConsent(authRequest);
+        consent.headers.set('content-type', 'text/html; charset=utf-8');
+        return new Response(oauthConsentPage(description, consent.handle, 'The workspace key could not be verified.'), { status: 401, headers: consent.headers });
+      }
+      const result = await oauth.completeAuthorization({
+        request: approved.request,
+        userId: user.id,
+        metadata: {},
+        scope: approved.request.scope,
+        props: { user } satisfies OAuthMcpProps
+      });
+      approved.headers.set('location', result.redirectTo);
+      return new Response(null, { status: 302, headers: approved.headers });
     }
     return new Response('Method not allowed', { status: 405, headers: { allow: 'GET, POST' } });
   } catch (error) {
@@ -238,59 +236,6 @@ async function handleOAuthAuthorize(request: Request, env: Env): Promise<Respons
     }
     throw error;
   }
-}
-
-async function handleGoogleOAuthCallback(request: Request, env: Env): Promise<Response> {
-  const { request: authRequest, data, headers } = await env.OAUTH_PROVIDER.finishUpstream<{ verifier: string }>(request);
-  const callback = new URL(request.url);
-  if (callback.searchParams.has('error')) {
-    headers.set('location', authorizationErrorRedirect(authRequest, 'access_denied'));
-    return new Response(null, { status: 302, headers });
-  }
-  const code = callback.searchParams.get('code');
-  if (!code || !env.GOOGLE_OAUTH_CLIENT_ID || !env.GOOGLE_OAUTH_CLIENT_SECRET) {
-    return new Response('Google OAuth is not configured correctly.', { status: 503, headers });
-  }
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'content-type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: env.GOOGLE_OAUTH_CLIENT_ID,
-      client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET,
-      code,
-      code_verifier: data.verifier,
-      grant_type: 'authorization_code',
-      redirect_uri: googleRedirectUri(env)
-    })
-  });
-  if (!tokenResponse.ok) return new Response('Google sign-in failed. Please try again.', { status: 502, headers });
-  const token = await tokenResponse.json() as { access_token?: string };
-  if (!token.access_token) return new Response('Google sign-in failed. Please try again.', { status: 502, headers });
-  const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-    headers: { authorization: `Bearer ${token.access_token}` }
-  });
-  if (!profileResponse.ok) return new Response('Could not verify the Google account.', { status: 502, headers });
-  const profile = await profileResponse.json() as GoogleUserInfo;
-  const allowedEmail = env.GOOGLE_ALLOWED_EMAIL.trim().toLowerCase();
-  if (!profile.sub || profile.email_verified !== true || profile.email?.trim().toLowerCase() !== allowedEmail) {
-    headers.set('location', authorizationErrorRedirect(authRequest, 'access_denied'));
-    return new Response(null, { status: 302, headers });
-  }
-  const user: EditorialUser = {
-    id: profile.sub,
-    name: profile.name || profile.email,
-    email: profile.email,
-    role: 'Super Admin'
-  };
-  const result = await env.OAUTH_PROVIDER.completeAuthorization({
-    request: authRequest,
-    userId: user.id,
-    metadata: {},
-    scope: authRequest.scope,
-    props: { user } satisfies OAuthMcpProps
-  });
-  headers.set('location', result.redirectTo);
-  return new Response(null, { status: 302, headers });
 }
 
 const mcpOAuthHandler = {
@@ -624,7 +569,6 @@ const defaultHandler = {
   fetch(request: Request, env: Env) {
     const path = new URL(request.url).pathname;
     if (path === '/authorize') return handleOAuthAuthorize(request, env);
-    if (path === '/oauth/google/callback') return handleGoogleOAuthCallback(request, env);
     return worker.fetch(request, env);
   }
 };
