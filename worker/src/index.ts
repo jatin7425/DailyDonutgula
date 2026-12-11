@@ -10,6 +10,7 @@ export interface Env {
   ADMIN_API_KEY: string;
   ALLOWED_ORIGIN: string;
   GOOGLE_ALLOWED_EMAIL: string;
+  MCP_PUBLIC_URL: string;
   GOOGLE_OAUTH_CLIENT_ID: string;
   GOOGLE_OAUTH_CLIENT_SECRET: string;
   OAUTH_KV: KVNamespace;
@@ -26,11 +27,20 @@ type FirestoreDocument = { name: string; fields?: Record<string, any>; createTim
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
 const allowedStatuses = ['Draft', 'In Review', 'Published', 'Archived'];
-const MCP_ISSUER = 'https://daily-gemini-api.jatinvishwakarma4310.workers.dev';
-const MCP_RESOURCE = `${MCP_ISSUER}/mcp`;
 const MCP_ACCESS_SCOPE = 'mcp:access';
-const GOOGLE_REDIRECT_URI = `${MCP_ISSUER}/oauth/google/callback`;
 let tokenCache: { token: string; expiresAt: number } | undefined;
+
+function mcpPublicOrigin(env: Env): string {
+  let url: URL;
+  try { url = new URL(env.MCP_PUBLIC_URL); } catch { throw new Error('MCP_PUBLIC_URL must be a valid public URL.'); }
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if ((!isLoopback && url.protocol !== 'https:') || (isLoopback && !['http:', 'https:'].includes(url.protocol)) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('MCP_PUBLIC_URL must be an HTTPS origin without a path, query, or fragment (HTTP is allowed for loopback development).');
+  }
+  return url.origin;
+}
+
+function googleRedirectUri(env: Env) { return `${mcpPublicOrigin(env)}/oauth/google/callback`; }
 
 class HttpError extends Error { constructor(public status: number, message: string) { super(message); } }
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -209,7 +219,7 @@ async function handleOAuthAuthorize(request: Request, env: Env): Promise<Respons
       const googleUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
       googleUrl.search = new URLSearchParams({
         client_id: env.GOOGLE_OAUTH_CLIENT_ID,
-        redirect_uri: GOOGLE_REDIRECT_URI,
+        redirect_uri: googleRedirectUri(env),
         response_type: 'code',
         scope: 'openid email profile',
         state: upstream.state,
@@ -250,7 +260,7 @@ async function handleGoogleOAuthCallback(request: Request, env: Env): Promise<Re
       code,
       code_verifier: data.verifier,
       grant_type: 'authorization_code',
-      redirect_uri: GOOGLE_REDIRECT_URI
+      redirect_uri: googleRedirectUri(env)
     })
   });
   if (!tokenResponse.ok) return new Response('Google sign-in failed. Please try again.', { status: 502, headers });
@@ -619,28 +629,38 @@ const defaultHandler = {
   }
 };
 
-export default new OAuthProvider<Env>({
-  apiRoute: '/mcp',
-  apiHandler: mcpOAuthHandler,
-  defaultHandler,
-  authorizeEndpoint: `${MCP_ISSUER}/authorize`,
-  tokenEndpoint: `${MCP_ISSUER}/oauth/token`,
-  clientRegistrationEndpoint: `${MCP_ISSUER}/oauth/register`,
-  scopesSupported: mcpScopes,
-  requiredScopes: mcpScopes,
-  clientIdMetadataDocumentEnabled: true,
-  resourceMetadata: {
-    resource: MCP_RESOURCE,
-    authorization_servers: [MCP_ISSUER],
-    resource_name: 'Daily Donutgula MCP'
-  },
-  resolveExternalToken: async ({ token, request, env }) => {
-    try {
-      const user = await requireAdmin(request, env, token);
-      return { props: { user }, audience: MCP_RESOURCE };
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 401) return null;
-      throw error;
+function createOAuthProvider(env: Env) {
+  const issuer = mcpPublicOrigin(env);
+  const resource = `${issuer}/mcp`;
+  return new OAuthProvider<Env>({
+    apiRoute: '/mcp',
+    apiHandler: mcpOAuthHandler,
+    defaultHandler,
+    authorizeEndpoint: `${issuer}/authorize`,
+    tokenEndpoint: `${issuer}/oauth/token`,
+    clientRegistrationEndpoint: `${issuer}/oauth/register`,
+    scopesSupported: mcpScopes,
+    requiredScopes: mcpScopes,
+    clientIdMetadataDocumentEnabled: true,
+    resourceMetadata: {
+      resource,
+      authorization_servers: [issuer],
+      resource_name: 'Daily Donutgula MCP'
+    },
+    resolveExternalToken: async ({ token, request, env }) => {
+      try {
+        const user = await requireAdmin(request, env, token);
+        return { props: { user }, audience: resource };
+      } catch (error) {
+        if (error instanceof HttpError && error.status === 401) return null;
+        throw error;
+      }
     }
+  });
+}
+
+export default {
+  fetch(request: Request, env: Env, context: ExecutionContext) {
+    return createOAuthProvider(env).fetch(request, env, context);
   }
-});
+};
