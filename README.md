@@ -88,7 +88,7 @@ The API enforces role permissions server-side. Authors can only access their own
    To publish the checked-in Firestore indexes, sign in with a Google account that can manage this project and run `npx firebase-tools deploy --only firestore:indexes --project YOUR_FIREBASE_PROJECT_ID`.
 2. Create the `daily-gemini-media` R2 bucket and `daily-gemini-newsletter` D1 database. Set the D1 ID and production API Worker values in `worker/wrangler.toml`.
 3. Add `FIREBASE_SERVICE_ACCOUNT` and `ADMIN_API_KEY` as Worker secrets, set `FIREBASE_PROJECT_ID` and production `ALLOWED_ORIGIN`, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
-4. Set production web variables (`NEXT_PUBLIC_SITE_URL` and `NEXT_PUBLIC_API_URL`) in the Cloudflare build environment. Replace the sample API hostname in `wrangler.toml` with the deployed API Worker URL. Deploy the Next.js site with `npm run deploy`.
+4. Replace the sample API hostname in `wrangler.toml` with the deployed API Worker URL, then deploy the Next.js site with `npm run deploy`. The deploy script sets the production site and API URLs explicitly so local `.env.local` values cannot be bundled into the browser.
 5. Sign into `/jatin-admin` with the bootstrap key, then issue individual team keys. The workspace never creates Firebase Authentication accounts or emails keys.
 
 ## Scope and operational notes
