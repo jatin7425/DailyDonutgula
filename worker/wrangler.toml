@@ -10,12 +10,12 @@ bucket_name = "daily-gemini-media"
 [[d1_databases]]
 binding = "NEWSLETTER_DB"
 database_name = "daily-gemini-newsletter"
-database_id = "00000000-0000-0000-0000-000000000000"
+database_id = "17a8c589-328b-4a65-972d-820f79f1ce1a"
 migrations_dir = "migrations"
 
 [vars]
 FIREBASE_PROJECT_ID = "blog-test-4a89c"
-ALLOWED_ORIGIN = "http://localhost:3000"
+ALLOWED_ORIGIN = "https://dailygemini.com"
 
 [observability]
 enabled = true

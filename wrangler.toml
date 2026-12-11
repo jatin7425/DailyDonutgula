@@ -14,7 +14,7 @@ service = "daily-gemini-web"
 
 [vars]
 NEXT_PUBLIC_SITE_URL = "https://dailygemini.com"
-NEXT_PUBLIC_API_URL = "https://daily-gemini-api.YOUR_SUBDOMAIN.workers.dev"
+NEXT_PUBLIC_API_URL = "https://daily-gemini-api.jatinvishwakarma4310.workers.dev"
 
 [observability]
 enabled = true
