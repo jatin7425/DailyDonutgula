@@ -60,7 +60,7 @@ API Worker configuration:
 | Variable | Storage | Purpose |
 | --- | --- | --- |
 | `FIREBASE_PROJECT_ID` | Wrangler variable | Firestore project identifier. |
-| `ALLOWED_ORIGIN` | Wrangler variable | Comma-separated allowlist of browser origins, such as `https://dailygemini.com`. |
+| `ALLOWED_ORIGIN` | Wrangler variable | Comma-separated allowlist of browser origins, including the deployed Cloudflare Workers site origin. |
 | `MCP_PUBLIC_URL` | Wrangler variable | Canonical API Worker origin; OAuth issuer, MCP resource, and endpoints are derived from it. |
 | `LITELLM_API_URL` | Wrangler variable | LiteLLM chat-completions endpoint used for automatic publication review. |
 | `LITELLM_MODEL` | Wrangler variable | LiteLLM model name passed to the moderation pipeline (default: `gemini-3.5-flash`). |
@@ -77,6 +77,7 @@ Reader analytics use a random first-party tab session ID in `sessionStorage`, th
 
 - `GET /api/health`
 - `POST /mcp` Streamable HTTP MCP endpoint; authenticate with OAuth 2.1 or, for compatible clients, `Authorization: Bearer <workspace-key>`
+- MCP `upload_cover_image` requires the `media:upload` permission. Supply either a public HTTPS image URL or base64 image data (raw base64 needs a `contentType`; a data URL includes it). JPEG, PNG, WebP and AVIF images up to 8 MB are accepted; use its returned URL as the `image` field when creating or updating an article. A chat client must forward attachment bytes as base64 for direct uploads.
 - `GET /api/articles` with `type`, `category`, `search`, `limit`, and opaque `cursor` parameters
 - `GET /api/articles/:slug` for published articles
 - `POST /api/newsletter`

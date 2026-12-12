@@ -15,7 +15,7 @@ migrations_dir = "migrations"
 
 [vars]
 FIREBASE_PROJECT_ID = "blog-test-4a89c"
-ALLOWED_ORIGIN = "https://dailygemini.com,https://daily-gemini-web.jatinvishwakarma4310.workers.dev"
+ALLOWED_ORIGIN = "https://daily-gemini-web.jatinvishwakarma4310.workers.dev"
 MCP_PUBLIC_URL = "https://daily-gemini-api.jatinvishwakarma4310.workers.dev"
 LITELLM_API_URL = "https://lite-llm-js.vercel.app/v1/chat/completions"
 LITELLM_MODEL = "gemini-3.5-flash"

@@ -17,7 +17,7 @@ binding = "ARTICLE_API"
 service = "daily-gemini-api"
 
 [vars]
-NEXT_PUBLIC_SITE_URL = "https://dailygemini.com"
+NEXT_PUBLIC_SITE_URL = "https://daily-gemini-web.jatinvishwakarma4310.workers.dev"
 NEXT_PUBLIC_API_URL = "https://daily-gemini-api.jatinvishwakarma4310.workers.dev"
 
 [observability]

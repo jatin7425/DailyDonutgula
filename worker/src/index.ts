@@ -22,7 +22,7 @@ export interface Env {
 type Data = Record<string, any>;
 type Role = 'Super Admin'|'Admin'|'Editor'|'Author';
 type EditorialUser = { id:string; name:string; email:string; role:Role; active?:boolean; mcpPermissions?:string[] };
-const MCP_PERMISSIONS = ['articles:read','articles:drafts','articles:create','articles:update','articles:publish','articles:delete','analytics:read','settings:read','settings:write','team:read','team:manage'] as const;
+const MCP_PERMISSIONS = ['articles:read','articles:drafts','articles:create','articles:update','articles:publish','articles:delete','media:upload','analytics:read','settings:read','settings:write','team:read','team:manage'] as const;
 type FirestoreDocument = { name: string; fields?: Record<string, any>; createTime?: string; updateTime?: string };
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const FIRESTORE_SCOPE = 'https://www.googleapis.com/auth/datastore';
@@ -148,6 +148,115 @@ function mcpAllowed(user:EditorialUser, permission:string) { return user.role===
 function mcpOutput(value:unknown) { return {content:[{type:'text' as const,text:JSON.stringify(value)}]}; }
 function mcpFailure(error:unknown) { return {isError:true,content:[{type:'text' as const,text:error instanceof HttpError?error.message:'The MCP action could not be completed.'}]}; }
 
+const MAX_COVER_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_COVER_IMAGE_BASE64_LENGTH = Math.ceil(MAX_COVER_IMAGE_BYTES / 3) * 4;
+const COVER_IMAGE_TYPES = ['image/jpeg','image/png','image/webp','image/avif'] as const;
+type CoverImageContentType = typeof COVER_IMAGE_TYPES[number];
+
+function isCoverImageType(value: string): value is CoverImageContentType {
+  return COVER_IMAGE_TYPES.some(type=>type===value);
+}
+
+function coverImageType(bytes: Uint8Array): CoverImageContentType | undefined {
+  const ascii = (offset: number, length: number) => String.fromCharCode(...bytes.slice(offset, offset + length));
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length >= 8 && [0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a].every((value,index)=>bytes[index]===value)) return 'image/png';
+  if (bytes.length >= 12 && ascii(0,4)==='RIFF' && ascii(8,4)==='WEBP') return 'image/webp';
+  if (bytes.length >= 16 && ascii(4,4)==='ftyp') {
+    for (let offset=8;offset+4<=Math.min(bytes.length,32);offset+=4) if (['avif','avis'].includes(ascii(offset,4))) return 'image/avif';
+  }
+  return undefined;
+}
+
+function validateCoverImage(bytes: Uint8Array, declaredType?: string): CoverImageContentType {
+  if (bytes.byteLength > MAX_COVER_IMAGE_BYTES) throw new HttpError(413,'Images must be 8 MB or smaller.');
+  const actualType = coverImageType(bytes);
+  if (!actualType) throw new HttpError(415,'Upload a JPEG, PNG, WebP or AVIF image.');
+  if (isCoverImageType(declaredType||'') && actualType !== declaredType) throw new HttpError(415,'Image content does not match its declared format.');
+  return actualType;
+}
+
+function decodeCoverImage(encoded: string, declaredType?: CoverImageContentType): { bytes: Uint8Array; contentType: CoverImageContentType } {
+  if (encoded.length > MAX_COVER_IMAGE_BASE64_LENGTH + 64) throw new HttpError(413,'Images must be 8 MB or smaller.');
+  let payload = encoded.trim();
+  let contentType = declaredType;
+  const dataUrl = payload.match(/^data:(image\/(?:jpeg|png|webp|avif));base64,([\s\S]*)$/i);
+  if (dataUrl) {
+    const dataUrlType = dataUrl[1].toLowerCase();
+    if (!isCoverImageType(dataUrlType)) throw new HttpError(415,'Upload a JPEG, PNG, WebP or AVIF image.');
+    if (contentType && contentType !== dataUrlType) throw new HttpError(422,'The image content type does not match its data URL.');
+    contentType = dataUrlType;
+    payload = dataUrl[2];
+  }
+  if (!contentType) throw new HttpError(422,'Provide contentType when imageBase64 is not a data URL.');
+  if (!payload || !/^[A-Za-z0-9+/_-]*={0,2}$/.test(payload) || payload.length % 4 === 1 || (payload.includes('=') && payload.length % 4 !== 0)) {
+    throw new HttpError(422,'Image data must be valid base64.');
+  }
+  const base64 = payload.replace(/-/g,'+').replace(/_/g,'/').replace(/=+$/,'').padEnd(Math.ceil(payload.replace(/=+$/,'').length / 4) * 4,'=');
+  let binary: string;
+  try { binary = atob(base64); } catch { throw new HttpError(422,'Image data must be valid base64.'); }
+  if (binary.length > MAX_COVER_IMAGE_BYTES) throw new HttpError(413,'Images must be 8 MB or smaller.');
+  const bytes = new Uint8Array(binary.length);
+  for (let index=0;index<binary.length;index++) bytes[index]=binary.charCodeAt(index);
+  return {bytes,contentType:validateCoverImage(bytes,contentType)};
+}
+
+function publicImageUrl(value: string): URL {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new HttpError(422,'Provide a valid public HTTPS image URL.'); }
+  const host = url.hostname.toLowerCase();
+  if (url.protocol!=='https:' || url.username || url.password || (url.port && url.port!=='443') || host==='localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.test') || host.startsWith('[') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+    throw new HttpError(422,'Only public HTTPS image URLs are supported.');
+  }
+  return url;
+}
+
+async function readCoverImageBody(response: Response): Promise<Uint8Array> {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_COVER_IMAGE_BYTES) throw new HttpError(413,'Images must be 8 MB or smaller.');
+  if (!response.body) throw new HttpError(422,'The image response was empty.');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  for (;;) {
+    const {done,value} = await reader.read();
+    if (done) break;
+    length += value.byteLength;
+    if (length > MAX_COVER_IMAGE_BYTES) {
+      await reader.cancel().catch(()=>undefined);
+      throw new HttpError(413,'Images must be 8 MB or smaller.');
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk,offset);offset+=chunk.byteLength; }
+  return bytes;
+}
+
+async function fetchCoverImage(imageUrl: string): Promise<{ bytes: Uint8Array; contentType: CoverImageContentType }> {
+  let url = publicImageUrl(imageUrl);
+  for (let redirects=0;redirects<=3;redirects++) {
+    let response: Response;
+    try {
+      response = await fetch(url.toString(),{headers:{accept:COVER_IMAGE_TYPES.join(',')},redirect:'manual',signal:AbortSignal.timeout(15_000)});
+    } catch {
+      throw new HttpError(502,'Could not fetch the image URL.');
+    }
+    if ([301,302,303,307,308].includes(response.status)) {
+      const location = response.headers.get('location');
+      if (!location || redirects===3) throw new HttpError(422,'The image URL redirected too many times.');
+      url = publicImageUrl(new URL(location,url).toString());
+      continue;
+    }
+    if (!response.ok) throw new HttpError(422,`Image URL returned HTTP ${response.status}.`);
+    const contentType = (response.headers.get('content-type')||'').split(';',1)[0].trim().toLowerCase();
+    const bytes = await readCoverImageBody(response);
+    return {bytes,contentType:validateCoverImage(bytes,contentType)};
+  }
+  throw new HttpError(422,'The image URL redirected too many times.');
+}
+
 type ModerationResult = {
   approved: boolean;
   review: string;
@@ -255,6 +364,24 @@ function mcpServerFor(authInfo:any) {
 
   if(allowed('team:read')) server.registerTool('list_team',{description:'List workspace members and their MCP permission grants. API keys are never returned.',inputSchema:{}},async()=>{try{ensure('team:read');const docs=await runQuery(env,{from:[{collectionId:'users'}],orderBy:[{field:{fieldPath:'createdAt'},direction:'DESCENDING'}],limit:100});const members=docs.map(doc=>{const member:any={id:doc.name.split('/').pop(),...parseFields(doc.fields)};delete member.apiKeyHash;return member}).filter(member=>user?.role==='Super Admin'||member.role!=='Admin'&&member.role!=='Super Admin');return mcpOutput(members)}catch(error){return mcpFailure(error)}});
   if(allowed('team:manage')) server.registerTool('create_team_member',{description:'Create a workspace member and return their one-time API key. Requires team:manage.',inputSchema:{name:z.string().min(2).max(100),email:z.string().email(),role:z.enum(['Admin','Editor','Author']),mcpPermissions:z.array(z.enum(MCP_PERMISSIONS)).optional()}},async({name,email,role,mcpPermissions=[]})=>{try{ensure('team:manage');if(!user||!['Super Admin','Admin'].includes(user.role))throw new HttpError(403,'Only administrators can create team members.');if(user.role==='Admin'&&role==='Admin')throw new HttpError(403,'Admins cannot create another administrator.');const normalizedEmail=email.trim().toLowerCase();const existing=await runQuery(env,{from:[{collectionId:'users'}],where:{fieldFilter:{field:{fieldPath:'email'},op:'EQUAL',value:{stringValue:normalizedEmail}}},limit:1});if(existing.length)throw new HttpError(409,'A team member with that email already exists.');const id=crypto.randomUUID(),secret=`${crypto.randomUUID()}${crypto.randomUUID().replace(/-/g,'')}`,apiKeyHash=b64url(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret)))),now=new Date().toISOString();const member={name:name.trim(),email:normalizedEmail,role,active:true,mcpPermissions,apiKeyHash,createdAt:now,updatedAt:now};await firestore(env,`users/${id}`,{method:'PATCH',body:JSON.stringify({fields:encodeFields(member)})});await firestore(env,`audit_logs/${crypto.randomUUID()}`,{method:'PATCH',body:JSON.stringify({fields:encodeFields({action:'user.created',userId:id,actorId:user.id,createdAt:now})})});return mcpOutput({id,name:member.name,email:member.email,role,active:true,mcpPermissions,apiKey:`${id}.${secret}`})}catch(error){return mcpFailure(error)}});
+  if(allowed('media:upload')) server.registerTool('upload_cover_image',{
+    description:'Upload a JPEG, PNG, WebP or AVIF cover image to publication storage. Provide either an HTTPS imageUrl or imageBase64 (raw base64 or a data URL), not both. The returned URL can be used as the image field in create_article or update_article.',
+    inputSchema:{
+      imageUrl:z.string().url().optional(),
+      imageBase64:z.string().min(1).max(MAX_COVER_IMAGE_BASE64_LENGTH+64).optional(),
+      contentType:z.enum(COVER_IMAGE_TYPES).optional(),
+    },
+  },async(args)=>{
+    try {
+      ensure('media:upload');
+      if(Boolean(args.imageUrl)===Boolean(args.imageBase64))throw new HttpError(422,'Provide exactly one of imageUrl or imageBase64.');
+      const origin=mcpPublicOrigin(env);
+      const image=args.imageUrl?await fetchCoverImage(args.imageUrl):decodeCoverImage(args.imageBase64||'',args.contentType);
+      const key=`covers/${crypto.randomUUID()}`;
+      await env.MEDIA.put(key,image.bytes,{httpMetadata:{contentType:image.contentType}});
+      return mcpOutput({key,url:`${origin}/media/${key}`,contentType:image.contentType,sizeBytes:image.bytes.byteLength});
+    }catch(error){return mcpFailure(error)}
+  });
   return server;
 }
 const mcpHandler = createMcpHandler(({authInfo})=>mcpServerFor(authInfo),{corsOptions:{headers:'Authorization, Content-Type, Accept, MCP-Protocol-Version, MCP-Session-Id, Last-Event-ID',exposeHeaders:'MCP-Session-Id'}});
@@ -445,7 +572,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const articleId = article.name.split('/').pop() || '';
     const now = new Date().toISOString();
     const referer = request.headers.get('referer') || '';
-    let referrerHost = 'Direct'; try { const host = new URL(referer).hostname; const internal=host===url.hostname||host==='dailygemini.com'||host.endsWith('.dailygemini.com')||host==='localhost'||host==='127.0.0.1'; if (host && !internal) referrerHost = host; else if (host) referrerHost = 'Internal'; } catch {}
+    let referrerHost = 'Direct'; try { const host = new URL(referer).hostname; const internal=host===url.hostname||host==='daily-gemini-web.jatinvishwakarma4310.workers.dev'||host==='dailygemini.com'||host.endsWith('.dailygemini.com')||host==='localhost'||host==='127.0.0.1'; if (host && !internal) referrerHost = host; else if (host) referrerHost = 'Internal'; } catch {}
     const userAgent = request.headers.get('user-agent') || '';
     const device = deviceFrom(userAgent);
     const country = (request as Request & { cf?: { country?: string } }).cf?.country || 'Unknown';

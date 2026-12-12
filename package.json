@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "preview": "NEXT_PUBLIC_API_URL=http://localhost:8788 NEXT_PUBLIC_SITE_URL=http://localhost:8787 opennextjs-cloudflare build && opennextjs-cloudflare preview --config wrangler.preview.toml",
-    "deploy": "NEXT_PUBLIC_API_URL=https://daily-gemini-api.jatinvishwakarma4310.workers.dev NEXT_PUBLIC_SITE_URL=https://dailygemini.com opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "deploy": "NEXT_PUBLIC_API_URL=https://daily-gemini-api.jatinvishwakarma4310.workers.dev NEXT_PUBLIC_SITE_URL=https://daily-gemini-web.jatinvishwakarma4310.workers.dev opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "deploy:api": "wrangler deploy --config worker/wrangler.toml",
     "dev:api": "wrangler dev --config worker/wrangler.toml --port 8788",
     "lint": "eslint src worker",
