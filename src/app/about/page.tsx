@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { getSiteSettings } from '@/lib/api';
+import { getServerSiteSettings as getSiteSettings } from '@/lib/server-api';
 
 export async function generateMetadata():Promise<Metadata>{const settings=await getSiteSettings();return{title:`About ${settings.publicationName}`}}
 

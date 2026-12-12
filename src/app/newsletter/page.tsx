@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import NewsletterForm from '@/components/NewsletterForm';
-import { getSiteSettings } from '@/lib/api';
+import { getServerSiteSettings as getSiteSettings } from '@/lib/server-api';
 
 export async function generateMetadata():Promise<Metadata>{const settings=await getSiteSettings();return{title:settings.newsletterHeading}}
 

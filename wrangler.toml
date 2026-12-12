@@ -12,6 +12,10 @@ binding = "ASSETS"
 binding = "WORKER_SELF_REFERENCE"
 service = "daily-gemini-web"
 
+[[services]]
+binding = "ARTICLE_API"
+service = "daily-gemini-api"
+
 [vars]
 NEXT_PUBLIC_SITE_URL = "https://dailygemini.com"
 NEXT_PUBLIC_API_URL = "https://daily-gemini-api.jatinvishwakarma4310.workers.dev"

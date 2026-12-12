@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, Clock3 } from 'lucide-react';
 import ArticleCard from '@/components/ArticleCard';
 import NewsletterForm from '@/components/NewsletterForm';
-import { getArticles, getSiteSettings } from '@/lib/api';
+import { getServerArticles as getArticles, getServerSiteSettings as getSiteSettings } from '@/lib/server-api';
 
 export const dynamic='force-dynamic';
 export default async function Home(){

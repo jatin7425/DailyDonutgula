@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { Section } from '@/lib/content';
-import { getArticle as getLiveArticle, getArticles, getSiteSettings } from '@/lib/api';
+import { getServerArticle as getLiveArticle, getServerArticles as getArticles, getServerSiteSettings as getSiteSettings } from '@/lib/server-api';
 import ArticleCard from '@/components/ArticleCard';
 import ReactMarkdown from 'react-markdown';
 import ArticleAnalytics from '@/components/ArticleAnalytics';

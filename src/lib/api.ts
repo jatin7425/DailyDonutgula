@@ -2,14 +2,15 @@ import type { Article, Section, Status } from '@/lib/content';
 import { defaultSiteSettings, mergeSiteSettings, type SiteSettings } from '@/lib/site-settings';
 
 export type ArticleRecord = Article & { status: Status; coverImageUrl?: string; coverImageAlt?: string; publishedAt?: string; createdAt?: string; updatedAt?: string; viewCount?: number; authorId?: string };
+export type ApiFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
 export const hasArticleApi = Boolean(API_URL);
 export function apiUrl(path: string) { return `${API_URL || 'http://localhost:8787'}${path}`; }
 
-export async function getSiteSettings(): Promise<SiteSettings> {
+export async function getSiteSettings(fetcher: ApiFetch = fetch): Promise<SiteSettings> {
   if (!API_URL) return defaultSiteSettings;
   try {
-    const response = await fetch(apiUrl('/api/settings'), { cache:'no-store' });
+    const response = await fetcher(apiUrl('/api/settings'), { cache:'no-store' });
     if (!response.ok) return defaultSiteSettings;
     const result = await response.json() as { data?: Partial<SiteSettings> };
     return mergeSiteSettings(result.data);
@@ -22,26 +23,26 @@ export function normalizeArticle(raw: any): ArticleRecord {
   return { ...raw, image: raw.coverImageUrl || raw.image || '', imageAlt: raw.coverImageAlt || raw.imageAlt || '', content: body, date: date ? new Date(date).toLocaleDateString('en-US', { month:'long', day:'numeric', year:'numeric', timeZone:'UTC' }) : '', views: Number(raw.viewCount ?? raw.views ?? 0), type: raw.type as Section, status: raw.status || 'Published' };
 }
 
-export async function getArticles(options: { type?: Section; category?: string; limit?: number; search?: string } = {}): Promise<ArticleRecord[]> {
-  return (await getArticlePage(options)).data;
+export async function getArticles(options: { type?: Section; category?: string; limit?: number; search?: string } = {}, fetcher: ApiFetch = fetch): Promise<ArticleRecord[]> {
+  return (await getArticlePage(options, fetcher)).data;
 }
 
-export async function getPopularArticles(limit = 5): Promise<ArticleRecord[]> {
+export async function getPopularArticles(limit = 5, fetcher: ApiFetch = fetch): Promise<ArticleRecord[]> {
   if (!API_URL) return [];
   try {
     const params = new URLSearchParams({popular:'true',limit:String(limit)});
-    const response = await fetch(apiUrl(`/api/articles?${params}`), { cache:'no-store' });
+    const response = await fetcher(apiUrl(`/api/articles?${params}`), { cache:'no-store' });
     if (!response.ok) return [];
     const result = await response.json() as {data?:any[]};
     return (result.data || []).map(normalizeArticle);
   } catch { return []; }
 }
 
-export async function getArticleCategories(type: Section): Promise<string[]> {
+export async function getArticleCategories(type: Section, fetcher: ApiFetch = fetch): Promise<string[]> {
   const categories = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < 100; page++) {
-    const result = await getArticlePage({ type, limit: 50, cursor });
+    const result = await getArticlePage({ type, limit: 50, cursor }, fetcher);
     for (const article of result.data) if (article.category?.trim()) categories.add(article.category.trim());
     if (!result.nextCursor) break;
     cursor = result.nextCursor;
@@ -49,7 +50,7 @@ export async function getArticleCategories(type: Section): Promise<string[]> {
   return [...categories].sort((a, b) => a.localeCompare(b));
 }
 
-export async function getArticlePage(options: { type?: Section; category?: string; limit?: number; search?: string; cursor?:string }): Promise<{data:ArticleRecord[];nextCursor:string|null}> {
+export async function getArticlePage(options: { type?: Section; category?: string; limit?: number; search?: string; cursor?:string }, fetcher: ApiFetch = fetch): Promise<{data:ArticleRecord[];nextCursor:string|null}> {
   if (!API_URL) return {data:[],nextCursor:null};
   const params = new URLSearchParams();
   if (options.type) params.set('type', options.type);
@@ -58,17 +59,23 @@ export async function getArticlePage(options: { type?: Section; category?: strin
   if (options.cursor) params.set('cursor',options.cursor);
   params.set('limit', String(options.limit || 50));
   try {
-    const response = await fetch(apiUrl(`/api/articles?${params}`), { cache:'no-store' });
-    if (!response.ok) return {data:[],nextCursor:null};
+    const response = await fetcher(apiUrl(`/api/articles?${params}`), { cache:'no-store' });
+    if (!response.ok) {
+      console.error('Public article API returned a non-success status.', { status:response.status });
+      return {data:[],nextCursor:null};
+    }
     const result:any = await response.json();
     return {data:(result.data || []).map(normalizeArticle),nextCursor:result.nextCursor||null};
-  } catch { return {data:[],nextCursor:null}; }
+  } catch (error) {
+    console.error('Public article API request failed.', error);
+    return {data:[],nextCursor:null};
+  }
 }
 
-export async function getArticle(type: Section, slug: string): Promise<ArticleRecord | undefined> {
+export async function getArticle(type: Section, slug: string, fetcher: ApiFetch = fetch): Promise<ArticleRecord | undefined> {
   if (!API_URL) return undefined;
   try {
-    const response = await fetch(apiUrl(`/api/articles/${encodeURIComponent(slug)}`), { cache:'no-store' });
+    const response = await fetcher(apiUrl(`/api/articles/${encodeURIComponent(slug)}`), { cache:'no-store' });
     if (!response.ok) return undefined;
     const result:any = await response.json();
     const article = normalizeArticle(result.data);
