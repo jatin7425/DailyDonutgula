@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import './globals.css';
 import './brand.css';
+import './responsive.css';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import { getServerSiteSettings as getSiteSettings } from '@/lib/server-api';
