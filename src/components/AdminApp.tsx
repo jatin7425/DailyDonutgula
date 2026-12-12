@@ -60,7 +60,11 @@ export default function AdminApp(){
       const endpoint=draft.id?`/api/articles/${encodeURIComponent(draft.id)}`:'/api/articles';
       const response=await fetch(apiUrl(endpoint),{method:draft.id?'PUT':'POST',headers:{'content-type':'application/json','x-admin-key':key},body:JSON.stringify(articlePayload(draft))});
       const result:any=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||Object.values(result.fields||{}).join(' ')||'The article could not be saved.');
-      setStatus(draft.status==='Published'?'Published successfully.':'Changes saved.');setEditing(null);setView('articles');await refresh();
+      const savedStatus=result.data?.status;
+      if(savedStatus==='Published')setStatus('Published successfully.');
+      else if(savedStatus==='In Review')setStatus(`Automatic policy review held the article in review: ${result.data?.moderationReview||'Review required.'}`);
+      else setStatus('Changes saved.');
+      setEditing(null);setView('articles');await refresh();
     }catch(e){setError(e instanceof Error?e.message:'The article could not be saved.')}finally{setBusy(false)}
   }
   async function deleteArticle(article:ArticleRecord){if(!key||!confirm(`Delete “${article.title}”? This cannot be undone.`))return;setBusy(true);setError('');try{const response=await fetch(apiUrl(`/api/articles/${encodeURIComponent(article.id)}`),{method:'DELETE',headers:{'x-admin-key':key}});if(!response.ok)throw new Error(((await response.json().catch(()=>({}))) as any).error||'Delete failed.');setStatus('Article deleted.');await refresh()}catch(e){setError(e instanceof Error?e.message:'Delete failed.')}finally{setBusy(false)}}
