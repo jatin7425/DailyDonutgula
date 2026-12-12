@@ -26,6 +26,8 @@
   .story-feature-image {
     height: auto;
     aspect-ratio: 16 / 10;
+    width: 100%;
+    min-width: 0;
   }
 
   .reading-figure img {
