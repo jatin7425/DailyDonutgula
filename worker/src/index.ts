@@ -144,7 +144,11 @@ function can(user:EditorialUser, permission:'content:read'|'content:write'|'cont
   const permissions=grants[user.role]||[];return permissions.includes('*')||permissions.includes(permission)||(permission==='content:write'&&permissions.includes('content:create-own'));
 }
 async function requirePermission(request:Request,env:Env,permission:'content:read'|'content:write'|'content:create-own'|'users:write') { const user=await requireAdmin(request,env);if(!can(user,permission))throw new HttpError(403,'Your workspace role cannot perform this action.');return user; }
-function mcpAllowed(user:EditorialUser, permission:string) { return user.role==='Super Admin'||Boolean(user.mcpPermissions?.includes(permission)); }
+function mcpAllowed(user:EditorialUser, permission:string) {
+  if(user.role==='Super Admin')return true;
+  const permissions=user.mcpPermissions||[];
+  return permissions.includes(permission)||(permission==='media:upload'&&permissions.some(grant=>grant==='articles:create'||grant==='articles:update'));
+}
 function mcpOutput(value:unknown) { return {content:[{type:'text' as const,text:JSON.stringify(value)}]}; }
 function mcpFailure(error:unknown) { return {isError:true,content:[{type:'text' as const,text:error instanceof HttpError?error.message:'The MCP action could not be completed.'}]}; }
 
@@ -378,7 +382,12 @@ function mcpServerFor(authInfo:any) {
       const origin=mcpPublicOrigin(env);
       const image=args.imageUrl?await fetchCoverImage(args.imageUrl):decodeCoverImage(args.imageBase64||'',args.contentType);
       const key=`covers/${crypto.randomUUID()}`;
-      await env.MEDIA.put(key,image.bytes,{httpMetadata:{contentType:image.contentType}});
+      try {
+        await env.MEDIA.put(key,image.bytes,{httpMetadata:{contentType:image.contentType}});
+      } catch(error) {
+        console.error('MCP R2 cover image upload failed',error);
+        throw new HttpError(502,'R2 storage could not save the image.');
+      }
       return mcpOutput({key,url:`${origin}/media/${key}`,contentType:image.contentType,sizeBytes:image.bytes.byteLength});
     }catch(error){return mcpFailure(error)}
   });
