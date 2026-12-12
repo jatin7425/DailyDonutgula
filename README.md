@@ -77,7 +77,7 @@ Reader analytics use a random first-party tab session ID in `sessionStorage`, th
 
 - `GET /api/health`
 - `POST /mcp` Streamable HTTP MCP endpoint; authenticate with OAuth 2.1 or, for compatible clients, `Authorization: Bearer <workspace-key>`
-- MCP `upload_cover_image` is available with `media:upload`, `articles:create`, or `articles:update`. Supply either a public HTTPS image URL or base64 image data (raw base64 needs a `contentType`; a data URL includes it). JPEG, PNG, WebP and AVIF images up to 8 MB are accepted; use its returned URL as the `image` field when creating or updating an article. A chat client must forward attachment bytes as base64 for direct uploads.
+- MCP `upload_cover_image` is available with `media:upload`, `articles:create`, or `articles:update`. Supply either a public HTTPS image URL or base64 image data (raw base64 or a data URL; the image format is detected from its bytes). JPEG, PNG, WebP and AVIF images up to 8 MB are accepted; use its returned URL as the `image` field when creating or updating an article. A chat client must forward attachment bytes as base64 for direct uploads.
 - `GET /api/articles` with `type`, `category`, `search`, `limit`, and opaque `cursor` parameters
 - `GET /api/articles/:slug` for published articles
 - `POST /api/newsletter`
