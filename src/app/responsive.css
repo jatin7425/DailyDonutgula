@@ -93,3 +93,132 @@
     padding-inline: 16px;
   }
 }
+
+.article-community {
+  margin-top: 30px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  font-family: var(--sans);
+}
+
+.article-community-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.community-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: #536158;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.community-action:hover,
+.community-action.is-liked {
+  border-color: #b7c8bb;
+  color: #446b4d;
+}
+
+.community-feedback,
+.comment-form-footer small {
+  color: #647168;
+  font: 11px/1.6 var(--sans);
+}
+
+.community-feedback.error {
+  color: #9a462f;
+}
+
+.article-comments {
+  margin-top: 28px;
+}
+
+.community-heading h2 {
+  margin: 6px 0 16px;
+  font: 24px/1.2 var(--serif);
+}
+
+.community-heading h2 em {
+  color: #648071;
+}
+
+.comment-form {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  background: #f0f2ed;
+}
+
+.comment-form label {
+  display: grid;
+  gap: 6px;
+  color: #536158;
+  font: 10px var(--sans);
+}
+
+.comment-form input,
+.comment-form textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid #dfe3dc;
+  background: #fff;
+  color: var(--ink);
+  font: 12px/1.5 var(--sans);
+}
+
+.comment-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.comment-form-footer small {
+  max-width: 360px;
+}
+
+.comment-list {
+  margin-top: 18px;
+}
+
+.reader-comment {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--sans);
+}
+
+.reader-comment>div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: #536158;
+  font-size: 11px;
+}
+
+.reader-comment time {
+  color: #859087;
+  font-size: 9px;
+}
+
+.reader-comment p,
+.community-empty {
+  margin: 8px 0 0;
+  color: #39483e;
+  font: 12px/1.65 var(--sans);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media(max-width:650px) {
+  .comment-form-footer {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}

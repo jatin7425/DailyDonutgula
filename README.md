@@ -8,10 +8,10 @@ Daily Donutgula is an editorial publication with distinct News and Stories secti
 - **API:** A separate TypeScript Cloudflare Worker with centralized JSON errors, input validation, and server-side role checks.
 - **Content:** Firestore REST API accessed only by the API Worker through a Google service account. Firestore rules deny direct client access.
 - **Media:** Cloudflare R2 for cover images.
-- **Newsletter and reader analytics:** Cloudflare D1 stores newsletter signups and pseudonymous article sessions, including views, active read time, scroll depth, device class, country, and referring host.
+- **Reader community and analytics:** Cloudflare D1 stores likes, immediate public comments, and pseudonymous article sessions, including views, active read time, scroll depth, device class, country, referrer host, and UTM campaign tags.
 - **Roles:** Super Admin, Admin, Editor, and Author. Per-user keys are randomly generated, stored as SHA-256 hashes in Firestore, and shown once when issued.
 
-The UI contains homepage, News, Stories, category/search experiences, article pages, newsletter form, legal pages, metadata, Open Graph and Twitter cards, sitemap, and robots.txt. The workspace includes overview metrics, article create/edit/delete, Markdown preview/editor controls, R2 upload, SEO fields, team key management, and audience analytics for views, engaged reads, reading time, scroll depth, popular articles, traffic sources, devices, and countries. Article saves also maintain Firestore `categories` and `tags` documents. The API Worker exposes a remote Streamable HTTP MCP server with per-user tool grants configured in the editorial workspace.
+The UI contains homepage, News, Stories, category/search experiences, article pages with likes, comments and sharing, newsletter form, legal pages, metadata, Open Graph and Twitter cards, sitemap, and robots.txt. The workspace includes overview metrics, article create/edit/delete, Markdown preview/editor controls, R2 upload, SEO fields, team key management, and audience analytics for views, engaged reads, reading time, scroll depth, popular articles, referrer sources, UTM campaigns, devices, and countries. Article saves also maintain Firestore `categories` and `tags` documents. The API Worker exposes a remote Streamable HTTP MCP server with per-user tool grants configured in the editorial workspace.
 
 ## Project layout
 
@@ -77,6 +77,7 @@ Reader analytics use a random first-party tab session ID in `sessionStorage`, th
 - MCP `upload_cover_image` is available with `media:upload`, `articles:create`, or `articles:update`. Supply either a public HTTPS image URL or base64 image data (raw base64 or a data URL; the image format is detected from its bytes). JPEG, PNG, WebP and AVIF images up to 8 MB are accepted; use its returned URL as the `image` field when creating or updating an article. A chat client must forward attachment bytes as base64 for direct uploads.
 - `GET /api/articles` with `type`, `category`, `search`, `limit`, and opaque `cursor` parameters
 - `GET /api/articles/:slug` for published articles
+- `GET|POST /api/articles/:slug/community` for public article likes and comments
 - `POST /api/newsletter`
 - `POST /api/analytics/article` for anonymous article views and engagement updates
 - Protected `GET /api/admin/analytics?days=7|30|90`
@@ -99,7 +100,8 @@ Publishing does not run LLM evaluation or automated policy checks. Editors with 
 ## Scope and operational notes
 
 - Newsletter signups are stored in D1, but this phase does not send email, implement double opt-in, or provide an unsubscribe flow. Add those before using the list for campaigns.
-- Analytics views are deduplicated per article and browser tab session using a keyed HMAC of a random session ID. Raw IP, full referrer URLs, and user-agent strings are not written to analytics records.
+- Analytics views and likes are deduplicated per article and browser tab session using a keyed HMAC of a random session ID. Referrer host and optional UTM source/medium/campaign values are recorded; raw IP, full referrer URLs, and user-agent strings are not written to analytics records.
+- Article comments publish immediately, require a display name, and are limited to three per pseudonymous session every ten minutes. Build third-party backlinks and outreach campaigns outside the app; the site can provide shareable links and social preview metadata, but cannot create external recommendations on its own.
 - The main editor uses Markdown with formatting controls rather than a WYSIWYG editor. Publication can be manual; scheduled publishing is not included.
 - The public site reads published articles from Firestore through the API Worker and does not include bundled sample stories.
 - Provider quotas and free-tier limits can change. Review current Cloudflare and Google Cloud limits before launch; optimize uploaded image sizes and monitor Firestore reads, D1 storage, Worker requests, and R2 usage.

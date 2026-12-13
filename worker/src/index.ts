@@ -435,6 +435,11 @@ async function incrementArticleView(env: Env, document: FirestoreDocument) {
   await fetch(`${firestoreRoot(env)}:commit`,{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({writes:[{transform:{document:document.name,fieldTransforms:[{fieldPath:'viewCount',increment:{integerValue:'1'}}]}}]})});
 }
 function deviceFrom(userAgent: string) { return /ipad|tablet/i.test(userAgent) ? 'Tablet' : /mobile|iphone|android/i.test(userAgent) ? 'Mobile' : 'Desktop'; }
+function analyticsTag(value: unknown) {
+  if (typeof value !== 'string') return null;
+  const tag = value.trim().replace(/[^\p{L}\p{N} ._-]/gu,'').slice(0,100);
+  return tag || null;
+}
 async function analyticsKeys(env: Env, sessionId: string, slug: string) {
   const key = await crypto.subtle.importKey('raw',new TextEncoder().encode(env.ADMIN_API_KEY),{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const [visitor, session] = await Promise.all([
@@ -498,13 +503,16 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const action = body.action;
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || !/^[0-9a-f-]{36}$/i.test(sessionId)) throw new HttpError(422, 'Invalid article analytics payload.');
     if (!['view','engagement'].includes(action)) throw new HttpError(422, 'Invalid analytics action.');
+    const utmSource = analyticsTag(body.utmSource);
+    const utmMedium = analyticsTag(body.utmMedium);
+    const utmCampaign = analyticsTag(body.utmCampaign);
     const { visitorKey, sessionKey } = await analyticsKeys(env, sessionId, slug);
     if (action === 'engagement') {
       const existing = await env.NEWSLETTER_DB.prepare('SELECT session_key FROM article_sessions WHERE session_key = ?').bind(sessionKey).first();
       if (existing) {
         const maxScroll = Math.max(0,Math.min(100,Math.round(Number(body.maxScroll) || 0)));
         const engagedSeconds = Math.max(0,Math.min(7200,Math.round(Number(body.engagedSeconds) || 0)));
-        await env.NEWSLETTER_DB.prepare('UPDATE article_sessions SET max_scroll = MAX(max_scroll, ?), engaged_seconds = MAX(engaged_seconds, ?) WHERE session_key = ?').bind(maxScroll,engagedSeconds,sessionKey).run();
+        await env.NEWSLETTER_DB.prepare('UPDATE article_sessions SET max_scroll = MAX(max_scroll, ?), engaged_seconds = MAX(engaged_seconds, ?), utm_source = COALESCE(utm_source, ?), utm_medium = COALESCE(utm_medium, ?), utm_campaign = COALESCE(utm_campaign, ?) WHERE session_key = ?').bind(maxScroll,engagedSeconds,utmSource,utmMedium,utmCampaign,sessionKey).run();
         return json({ok:true},202);
       }
     }
@@ -517,7 +525,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     const userAgent = request.headers.get('user-agent') || '';
     const device = deviceFrom(userAgent);
     const country = (request as Request & { cf?: { country?: string } }).cf?.country || 'Unknown';
-    const inserted = await env.NEWSLETTER_DB.prepare('INSERT OR IGNORE INTO article_sessions (session_key, visitor_key, article_id, slug, viewed_at, referrer_host, device, country) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(sessionKey,visitorKey,articleId,slug,now,referrerHost,device,country).run();
+    const inserted = await env.NEWSLETTER_DB.prepare('INSERT OR IGNORE INTO article_sessions (session_key, visitor_key, article_id, slug, viewed_at, referrer_host, device, country, utm_source, utm_medium, utm_campaign) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(sessionKey,visitorKey,articleId,slug,now,referrerHost,device,country,utmSource,utmMedium,utmCampaign).run();
     if (inserted.meta.changes) await incrementArticleView(env, article).catch(() => {});
     if (action === 'engagement') {
       const maxScroll = Math.max(0,Math.min(100,Math.round(Number(body.maxScroll) || 0)));
@@ -525,6 +533,53 @@ async function handle(request: Request, env: Env): Promise<Response> {
       await env.NEWSLETTER_DB.prepare('UPDATE article_sessions SET max_scroll = MAX(max_scroll, ?), engaged_seconds = MAX(engaged_seconds, ?) WHERE session_key = ?').bind(maxScroll,engagedSeconds,sessionKey).run();
     }
     return json({ ok:true }, 202);
+  }
+
+  const communityMatch = path.match(/^\/api\/articles\/([a-z0-9]+(?:-[a-z0-9]+)*)\/community$/);
+  if (communityMatch && (request.method === 'GET' || request.method === 'POST')) {
+    const slug = communityMatch[1];
+    const article = await articleBySlug(env,slug);
+    if (!article || parseFields(article.fields).status !== 'Published') throw new HttpError(404,'Article not found.');
+    let body:Data = {};
+    if (request.method === 'POST') {
+      try { body = await request.json(); } catch { throw new HttpError(400,'Invalid JSON body.'); }
+    }
+    const sessionId = request.method === 'GET' ? url.searchParams.get('sessionId') || '' : typeof body.sessionId === 'string' ? body.sessionId : '';
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) throw new HttpError(422,'Invalid reader session.');
+    const articleId = article.name.split('/').pop() || '';
+    const { visitorKey } = await analyticsKeys(env,sessionId,slug);
+
+    if (request.method === 'GET') {
+      const [likeCount,liked,commentCount,comments] = await Promise.all([
+        env.NEWSLETTER_DB.prepare('SELECT COUNT(*) AS count FROM article_likes WHERE article_id = ?').bind(articleId).first<Data>(),
+        env.NEWSLETTER_DB.prepare('SELECT 1 AS liked FROM article_likes WHERE article_id = ? AND visitor_key = ?').bind(articleId,visitorKey).first<Data>(),
+        env.NEWSLETTER_DB.prepare('SELECT COUNT(*) AS count FROM article_comments WHERE article_id = ?').bind(articleId).first<Data>(),
+        env.NEWSLETTER_DB.prepare('SELECT id, display_name AS name, body, created_at AS createdAt FROM article_comments WHERE article_id = ? ORDER BY created_at DESC LIMIT 50').bind(articleId).all<Data>(),
+      ]);
+      return json({likes:Number(likeCount?.count)||0,liked:Boolean(liked),commentCount:Number(commentCount?.count)||0,comments:comments.results});
+    }
+
+    if (body.action === 'like') {
+      await env.NEWSLETTER_DB.prepare('INSERT OR IGNORE INTO article_likes (article_id, visitor_key, created_at) VALUES (?, ?, ?)').bind(articleId,visitorKey,new Date().toISOString()).run();
+      return json({ok:true});
+    }
+    if (body.action === 'unlike') {
+      await env.NEWSLETTER_DB.prepare('DELETE FROM article_likes WHERE article_id = ? AND visitor_key = ?').bind(articleId,visitorKey).run();
+      return json({ok:true});
+    }
+    if (body.action !== 'comment') throw new HttpError(422,'Invalid community action.');
+
+    const name = typeof body.name === 'string' ? body.name.trim().replace(/\s+/g,' ') : '';
+    const comment = typeof body.comment === 'string' ? body.comment.trim() : '';
+    if (name.length < 2 || name.length > 40) throw new HttpError(422,'Name must be between 2 and 40 characters.');
+    if (comment.length < 2 || comment.length > 1500) throw new HttpError(422,'Comment must be between 2 and 1,500 characters.');
+    const cutoff = new Date(Date.now() - 10 * 60_000).toISOString();
+    const recent = await env.NEWSLETTER_DB.prepare('SELECT COUNT(*) AS count FROM article_comments WHERE visitor_key = ? AND created_at >= ?').bind(visitorKey,cutoff).first<Data>();
+    if (Number(recent?.count) >= 3) throw new HttpError(429,'Please wait before posting another comment.');
+    const createdAt = new Date().toISOString();
+    const id = crypto.randomUUID();
+    await env.NEWSLETTER_DB.prepare('INSERT INTO article_comments (id, article_id, slug, visitor_key, display_name, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(id,articleId,slug,visitorKey,name,comment,createdAt).run();
+    return json({ok:true,comment:{id,name,body:comment,createdAt}},201);
   }
 
   if (path === '/api/admin/analytics' && request.method === 'GET') {
@@ -539,16 +594,17 @@ async function handle(request: Request, env: Env): Promise<Response> {
       else { scopeSql = ` AND slug IN (${scopeValues.map(()=>'?').join(',')})`; }
     }
     const bind = (query: string) => env.NEWSLETTER_DB.prepare(query).bind(since,...scopeValues);
-    const [summary, daily, topArticles, sources, devices, countries, scroll] = await Promise.all([
+    const [summary, daily, topArticles, sources, campaigns, devices, countries, scroll] = await Promise.all([
       bind(`SELECT COUNT(*) AS views, COUNT(DISTINCT visitor_key) AS readers, SUM(CASE WHEN engaged_seconds >= 10 OR max_scroll >= 50 THEN 1 ELSE 0 END) AS engaged, AVG(engaged_seconds) AS avg_seconds, SUM(CASE WHEN max_scroll >= 90 THEN 1 ELSE 0 END) AS completed FROM article_sessions WHERE viewed_at >= ?${scopeSql}`).first<Data>(),
       bind(`SELECT substr(viewed_at,1,10) AS day, COUNT(*) AS views, SUM(CASE WHEN engaged_seconds >= 10 OR max_scroll >= 50 THEN 1 ELSE 0 END) AS engaged FROM article_sessions WHERE viewed_at >= ?${scopeSql} GROUP BY day ORDER BY day`).all<Data>(),
       bind(`SELECT slug, COUNT(*) AS views, SUM(CASE WHEN engaged_seconds >= 10 OR max_scroll >= 50 THEN 1 ELSE 0 END) AS engaged, ROUND(AVG(engaged_seconds)) AS avg_seconds, SUM(CASE WHEN max_scroll >= 90 THEN 1 ELSE 0 END) AS completed FROM article_sessions WHERE viewed_at >= ?${scopeSql} GROUP BY slug ORDER BY views DESC LIMIT 10`).all<Data>(),
       bind(`SELECT referrer_host AS name, COUNT(*) AS views FROM article_sessions WHERE viewed_at >= ?${scopeSql} GROUP BY referrer_host ORDER BY views DESC LIMIT 8`).all<Data>(),
+      bind(`SELECT COALESCE(utm_source,'(unknown)') || ' / ' || COALESCE(utm_medium,'(unknown)') || ' / ' || COALESCE(utm_campaign,'(untagged)') AS name, COUNT(*) AS views FROM article_sessions WHERE viewed_at >= ?${scopeSql} AND (utm_source IS NOT NULL OR utm_medium IS NOT NULL OR utm_campaign IS NOT NULL) GROUP BY utm_source, utm_medium, utm_campaign ORDER BY views DESC LIMIT 10`).all<Data>(),
       bind(`SELECT device AS name, COUNT(*) AS views FROM article_sessions WHERE viewed_at >= ?${scopeSql} GROUP BY device ORDER BY views DESC`).all<Data>(),
       bind(`SELECT country AS name, COUNT(*) AS views FROM article_sessions WHERE viewed_at >= ?${scopeSql} GROUP BY country ORDER BY views DESC LIMIT 12`).all<Data>(),
       bind(`SELECT SUM(CASE WHEN max_scroll >= 25 THEN 1 ELSE 0 END) AS depth25, SUM(CASE WHEN max_scroll >= 50 THEN 1 ELSE 0 END) AS depth50, SUM(CASE WHEN max_scroll >= 75 THEN 1 ELSE 0 END) AS depth75, SUM(CASE WHEN max_scroll >= 90 THEN 1 ELSE 0 END) AS depth90 FROM article_sessions WHERE viewed_at >= ?${scopeSql}`).first<Data>()
     ]);
-    return json({days,summary,daily:daily.results,topArticles:topArticles.results,sources:sources.results,devices:devices.results,countries:countries.results,scroll});
+    return json({days,summary,daily:daily.results,topArticles:topArticles.results,sources:sources.results,campaigns:campaigns.results,devices:devices.results,countries:countries.results,scroll});
   }
 
   if (path === '/api/admin/session' && request.method === 'POST') { const user=await requireAdmin(request,env);return json({ok:true,user}); }

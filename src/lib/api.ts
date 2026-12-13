@@ -113,6 +113,7 @@ export type AnalyticsReport = {
   daily:Array<{day:string;views:number;engaged:number}>;
   topArticles:Array<{slug:string;views:number;engaged:number;avg_seconds:number|null;completed:number}>;
   sources:Array<{name:string;views:number}>;
+  campaigns:Array<{name:string;views:number}>;
   devices:Array<{name:string;views:number}>;
   countries:Array<{name:string;views:number}>;
   scroll:{depth25:number;depth50:number;depth75:number;depth90:number};

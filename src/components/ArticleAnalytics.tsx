@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { apiUrl } from '@/lib/api';
+import { getReaderSessionId } from '@/lib/reader-session';
 
 export default function ArticleAnalytics({slug}:{slug:string}){
   const session=useRef('');
@@ -12,14 +13,12 @@ export default function ArticleAnalytics({slug}:{slug:string}){
 
   useEffect(()=>{
     maxScroll.current=0;lastMilestone.current=0;seconds.current=0;lastSent.current=0;sentView.current=false;
-    try{
-      let id=sessionStorage.getItem('daily-gemini-reader-session');
-      if(!id){id=crypto.randomUUID();sessionStorage.setItem('daily-gemini-reader-session',id)}
-      session.current=id;
-    }catch{return}
+    try{session.current=getReaderSessionId()}catch{return}
+    const params=new URLSearchParams(window.location.search);
+    const attribution={utmSource:params.get('utm_source'),utmMedium:params.get('utm_medium'),utmCampaign:params.get('utm_campaign')};
     const send=(action:'view'|'engagement',keepalive=false)=>{
       if(!session.current)return;
-      const body={slug,sessionId:session.current,action,maxScroll:maxScroll.current,engagedSeconds:seconds.current};
+      const body={slug,sessionId:session.current,action,maxScroll:maxScroll.current,engagedSeconds:seconds.current,...attribution};
       void fetch(apiUrl('/api/analytics/article'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),keepalive,cache:'no-store'}).catch(()=>{});
     };
     if(!sentView.current){sentView.current=true;send('view')}
