@@ -286,6 +286,7 @@ type ModerationPolicyId = typeof MODERATION_POLICIES[number]['id'];
 type ModerationCheck = { id:ModerationPolicyId; status:'clear'|'flag'|'uncertain'; explanation:string };
 type ModerationResult = {
   approved: boolean;
+  available: boolean;
   review: string;
   violations: string[];
   checks: ModerationCheck[];
@@ -300,11 +301,9 @@ async function moderateArticle(env: Env, article: Data): Promise<ModerationResul
   const model = env.LITELLM_MODEL || 'gemini-3.5-flash';
   const providerPool = env.LITELLM_PROVIDER_POOL || 'gemini';
   const baseUrl = env.LITELLM_API_URL || 'https://lite-llm-js.vercel.app/v1/chat/completions';
-  const url = new URL(baseUrl);
-  url.searchParams.set('model_name', providerPool);
 
   if (!env.LITELLM_API_KEY) {
-    return { approved:false, review:'Automatic publication review could not run because the moderation service is not configured.', violations:['moderation-service-not-configured'], checks:[], model };
+    return { approved:false, available:false, review:'Automatic publication review could not run because the moderation service is not configured.', violations:['moderation-service-not-configured'], checks:[], model };
   }
 
   const content = [
@@ -333,6 +332,8 @@ Article:
 ${content}`;
 
   try {
+    const url = new URL(baseUrl);
+    url.searchParams.set('model_name', providerPool);
     const response = await fetch(url.toString(), {
       method: 'POST',
       headers: {
@@ -351,7 +352,7 @@ ${content}`;
       const review = response.status === 401 || response.status === 403
         ? `The moderation gateway rejected its bearer key (HTTP ${response.status}). Verify LITELLM_API_KEY is the gateway master key and that the "${providerPool}" pool is enabled.`
         : `Automatic publication review failed with moderation service status ${response.status}.`;
-      return { approved:false, review, violations:['moderation-service-error'], checks:[], model };
+      return { approved:false, available:false, review, violations:['moderation-service-error'], checks:[], model };
     }
     const result = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> };
     const raw = result.choices?.[0]?.message?.content;
@@ -359,10 +360,10 @@ ${content}`;
       ? raw.map((part: any) => typeof part?.text === 'string' ? part.text : '').join('')
       : typeof raw === 'string' ? raw : '';
     const match = text.match(/\{[\s\S]*\}/);
-    if (!match) return { approved:false, review:'Automatic publication review returned an invalid result.', violations:['invalid-moderation-response'], checks:[], model };
+    if (!match) return { approved:false, available:false, review:'Automatic publication review returned an invalid result.', violations:['invalid-moderation-response'], checks:[], model };
     const parsed = JSON.parse(match[0]) as { approved?: unknown; review?: unknown; violations?: unknown; checks?: unknown };
     if (typeof parsed.approved !== 'boolean' || typeof parsed.review !== 'string') {
-      return { approved:false, review:'Automatic publication review returned an incomplete result.', violations:['invalid-moderation-response'], checks:[], model };
+      return { approved:false, available:false, review:'Automatic publication review returned an incomplete result.', violations:['invalid-moderation-response'], checks:[], model };
     }
     const violations = Array.isArray(parsed.violations)
       ? parsed.violations.filter((item): item is string => typeof item === 'string').slice(0, 20)
@@ -399,6 +400,7 @@ ${content}`;
     const approved = parsed.approved && !hasFlaggedPolicy;
     return {
       approved,
+      available:true,
       review: inconsistentApproval ? 'Held because one or more policy checks were flagged.' : parsed.review.trim().slice(0, 500) || (approved ? 'Approved by automatic policy review.' : 'Held by automatic policy review.'),
       violations,
       checks,
@@ -406,8 +408,20 @@ ${content}`;
     };
   } catch (error) {
     console.error('Automatic policy review request failed.', { model, error:error instanceof Error ? error.message : String(error) });
-    return { approved:false, review:'Automatic publication review could not be completed. The article remains unpublished.', violations:['moderation-service-error'], checks:[], model };
+    return { approved:false, available:false, review:'Automatic publication review could not be completed.', violations:['moderation-service-error'], checks:[], model };
   }
+}
+
+function moderationFields(result: ModerationResult, reviewedAt: string): Data {
+  return {
+    moderationStatus:result.available ? result.approved ? 'Approved' : 'Rejected' : 'Unavailable',
+    moderationReview:result.review,
+    moderationViolations:result.violations,
+    moderationChecks:result.checks,
+    moderationModel:result.model,
+    moderationReviewedAt:reviewedAt,
+    moderationBypassed:!result.available,
+  };
 }
 function mcpServerFor(authInfo:any) {
   const user = authInfo?.extra?.user as EditorialUser|undefined;
@@ -423,9 +437,9 @@ function mcpServerFor(authInfo:any) {
 
   if(allowed('articles:create')) server.registerTool('create_article',{description:'Create a new article as a draft. Publishing requires the separate articles:publish permission.',inputSchema:{title:z.string().min(3).max(180),type:z.enum(['news','stories']),category:z.string().max(80),excerpt:z.string().max(500).optional(),subtitle:z.string().optional(),content:z.union([z.string(),z.array(z.string())]).optional(),author:z.string().optional(),image:z.string().optional(),imageAlt:z.string().optional(),tags:z.array(z.string()).optional(),featured:z.boolean().optional(),trending:z.boolean().optional()}},async(args)=>{try{ensure('articles:create');const slug=args.title.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/(^-|-$)/g,'');if(!slug)throw new HttpError(422,'A valid title is required.');if(await articleBySlug(env,slug))throw new HttpError(409,'That slug is already in use.');const now=new Date().toISOString();const body:any={...args,slug,status:'Draft',content:args.content||[],author:user?.role==='Author'?user.name:args.author||user?.name||'Editor',authorId:user?.id||'',readTime:'5 min read',createdAt:now,updatedAt:now,viewCount:0};const errors=validateArticle(body);if(Object.keys(errors).length)throw new HttpError(422,Object.values(errors).join(' '));const id=crypto.randomUUID();await firestore(env,`articles/${id}`,{method:'PATCH',body:JSON.stringify({fields:encodeFields(body)})});await persistTerms(env,body);const safeBody={...body};delete safeBody.authorId;return mcpOutput({id,...safeBody})}catch(error){return mcpFailure(error)}});
 
-  if(allowed('articles:update')) server.registerTool('update_article',{description:'Edit an existing article. Changing an article to Published runs automatic policy review and requires articles:publish; rejected articles remain In Review.',inputSchema:{slug:z.string().min(1),title:z.string().min(3).max(180).optional(),subtitle:z.string().optional(),excerpt:z.string().max(500).optional(),category:z.string().max(80).optional(),content:z.union([z.string(),z.array(z.string())]).optional(),image:z.string().optional(),imageAlt:z.string().optional(),tags:z.array(z.string()).optional(),featured:z.boolean().optional(),trending:z.boolean().optional(),status:z.enum(['Draft','In Review','Published','Archived']).optional()}},async(args)=>{try{ensure('articles:update');const doc=await articleBySlug(env,args.slug);if(!doc)throw new HttpError(404,'Article not found.');const old=parseFields(doc.fields);if(user?.role==='Author'&&(old.authorId!==user.id||!['Draft','In Review'].includes(old.status)))throw new HttpError(403,'Authors can only update their own draft or review articles.');if(['Published','Archived'].includes(args.status||''))ensure('articles:publish');const changes={...args};const errors=validateArticle(changes,true);if(Object.keys(errors).length)throw new HttpError(422,Object.values(errors).join(' '));const now=new Date().toISOString();let moderation:ModerationResult|undefined;let nextStatus=changes.status;if(nextStatus==='Published'){const candidate={...old,...changes};moderation=await moderateArticle(env,candidate);if(!moderation.approved)nextStatus='In Review'}const updated={...old,...changes,status:nextStatus||old.status,updatedAt:now,...(nextStatus==='Published'&&old.status!=='Published'?{publishedAt:now}:{}),...(moderation?{moderationStatus:moderation.approved?'Approved':'Rejected',moderationReview:moderation.review,moderationViolations:moderation.violations,moderationChecks:moderation.checks,moderationModel:moderation.model,moderationReviewedAt:now}:{})};await firestore(env,firestoreDocumentPath(env,doc),{method:'PATCH',body:JSON.stringify({fields:encodeFields(updated)})});await persistTerms(env,updated);const safeUpdated:any={...updated};delete safeUpdated.authorId;return mcpOutput({slug:old.slug,published:updated.status==='Published',moderation:moderation?{approved:moderation.approved,review:moderation.review,violations:moderation.violations,checks:moderation.checks}:null,...safeUpdated})}catch(error){return mcpFailure(error)}});
+  if(allowed('articles:update')) server.registerTool('update_article',{description:'Edit an existing article. Publishing runs automatic policy review; rejected articles remain In Review, while an unavailable review is bypassed and marked unreviewed.',inputSchema:{slug:z.string().min(1),title:z.string().min(3).max(180).optional(),subtitle:z.string().optional(),excerpt:z.string().max(500).optional(),category:z.string().max(80).optional(),content:z.union([z.string(),z.array(z.string())]).optional(),image:z.string().optional(),imageAlt:z.string().optional(),tags:z.array(z.string()).optional(),featured:z.boolean().optional(),trending:z.boolean().optional(),status:z.enum(['Draft','In Review','Published','Archived']).optional()}},async(args)=>{try{ensure('articles:update');const doc=await articleBySlug(env,args.slug);if(!doc)throw new HttpError(404,'Article not found.');const old=parseFields(doc.fields);if(user?.role==='Author'&&(old.authorId!==user.id||!['Draft','In Review'].includes(old.status)))throw new HttpError(403,'Authors can only update their own draft or review articles.');if(['Published','Archived'].includes(args.status||''))ensure('articles:publish');const changes={...args};const errors=validateArticle(changes,true);if(Object.keys(errors).length)throw new HttpError(422,Object.values(errors).join(' '));const now=new Date().toISOString();let moderation:ModerationResult|undefined;let nextStatus=changes.status;if(nextStatus==='Published'){const candidate={...old,...changes};moderation=await moderateArticle(env,candidate);if(moderation.available&&!moderation.approved)nextStatus='In Review'}const updated={...old,...changes,status:nextStatus||old.status,updatedAt:now,...(nextStatus==='Published'&&old.status!=='Published'?{publishedAt:now}:{}),...(moderation?moderationFields(moderation,now):{})};await firestore(env,firestoreDocumentPath(env,doc),{method:'PATCH',body:JSON.stringify({fields:encodeFields(updated)})});await persistTerms(env,updated);if(moderation&&!moderation.available)await firestore(env,`audit_logs/${crypto.randomUUID()}`,{method:'PATCH',body:JSON.stringify({fields:encodeFields({action:'article.published-without-policy-review',articleId:doc.name.split('/').pop(),actorId:user?.id||'',review:moderation.review,createdAt:now})})});const safeUpdated:any={...updated};delete safeUpdated.authorId;return mcpOutput({slug:old.slug,published:updated.status==='Published',moderation:moderation?{available:moderation.available,approved:moderation.approved,review:moderation.review,violations:moderation.violations,checks:moderation.checks}:null,...safeUpdated})}catch(error){return mcpFailure(error)}});
 
-  if(allowed('articles:publish')) server.registerTool('publish_article',{description:'Automatically review and publish an article, or hold it in In Review with a policy checklist. The result includes a brief status for each policy dimension.',inputSchema:{slug:z.string().min(1),status:z.enum(['Published','Archived','Draft'])}},async({slug,status})=>{try{ensure('articles:publish');const doc=await articleBySlug(env,slug);if(!doc)throw new HttpError(404,'Article not found.');const old=parseFields(doc.fields);if(user?.role==='Author'&&old.authorId!==user.id)throw new HttpError(403,'This article is outside your workspace.');const now=new Date().toISOString();let nextStatus:string=status;let moderation:ModerationResult|undefined;if(status==='Published'){moderation=await moderateArticle(env,old);if(!moderation.approved)nextStatus='In Review'}const updated={...old,status:nextStatus,updatedAt:now,...(nextStatus==='Published'&&old.status!=='Published'?{publishedAt:now}:{}),...(moderation?{moderationStatus:moderation.approved?'Approved':'Rejected',moderationReview:moderation.review,moderationViolations:moderation.violations,moderationChecks:moderation.checks,moderationModel:moderation.model,moderationReviewedAt:now}:{})};await firestore(env,firestoreDocumentPath(env,doc),{method:'PATCH',body:JSON.stringify({fields:encodeFields(updated)})});await firestore(env,`audit_logs/${crypto.randomUUID()}`,{method:'PATCH',body:JSON.stringify({fields:encodeFields({action:nextStatus==='Published'?'article.published':'article.publication-held',articleId:doc.name.split('/').pop(),actorId:user?.id||'',review:moderation?.review||'',createdAt:now})})});return mcpOutput({slug,status:nextStatus,published:nextStatus==='Published',moderation:moderation?{approved:moderation.approved,review:moderation.review,violations:moderation.violations,checks:moderation.checks,model:moderation.model}:null})}catch(error){return mcpFailure(error)}});
+  if(allowed('articles:publish')) server.registerTool('publish_article',{description:'Publish after policy review. Flagged articles stay In Review; if the review service is unavailable, the article is published and marked unreviewed.',inputSchema:{slug:z.string().min(1),status:z.enum(['Published','Archived','Draft'])}},async({slug,status})=>{try{ensure('articles:publish');const doc=await articleBySlug(env,slug);if(!doc)throw new HttpError(404,'Article not found.');const old=parseFields(doc.fields);if(user?.role==='Author'&&old.authorId!==user.id)throw new HttpError(403,'This article is outside your workspace.');const now=new Date().toISOString();let nextStatus:string=status;let moderation:ModerationResult|undefined;if(status==='Published'){moderation=await moderateArticle(env,old);if(moderation.available&&!moderation.approved)nextStatus='In Review'}const updated={...old,status:nextStatus,updatedAt:now,...(nextStatus==='Published'&&old.status!=='Published'?{publishedAt:now}:{}),...(moderation?moderationFields(moderation,now):{})};await firestore(env,firestoreDocumentPath(env,doc),{method:'PATCH',body:JSON.stringify({fields:encodeFields(updated)})});const action=moderation&&!moderation.available?'article.published-without-policy-review':nextStatus==='Published'?'article.published':'article.publication-held';await firestore(env,`audit_logs/${crypto.randomUUID()}`,{method:'PATCH',body:JSON.stringify({fields:encodeFields({action,articleId:doc.name.split('/').pop(),actorId:user?.id||'',review:moderation?.review||'',createdAt:now})})});return mcpOutput({slug,status:nextStatus,published:nextStatus==='Published',moderation:moderation?{available:moderation.available,approved:moderation.approved,review:moderation.review,violations:moderation.violations,checks:moderation.checks,model:moderation.model}:null})}catch(error){return mcpFailure(error)}});
 
 
   if(allowed('articles:delete')) server.registerTool('delete_article',{description:'Permanently delete an article.',inputSchema:{slug:z.string().min(1)}},async({slug})=>{try{ensure('articles:delete');const doc=await articleBySlug(env,slug);if(!doc)throw new HttpError(404,'Article not found.');const data=parseFields(doc.fields);if(user?.role==='Author'&&data.authorId!==user.id)throw new HttpError(403,'This article is outside your workspace.');await firestore(env,firestoreDocumentPath(env,doc),{method:'DELETE'});return mcpOutput({deleted:true,slug})}catch(error){return mcpFailure(error)}});
@@ -787,12 +801,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
     let moderation:ModerationResult|undefined;
     if(body.status==='Published'){
       moderation=await moderateArticle(env,body);
-      if(!moderation.approved)body={...body,status:'In Review'};
+      if(moderation.available&&!moderation.approved)body={...body,status:'In Review'};
     }
-    const data = { ...body, author:actor.role==='Author'?actor.name:(body.author || 'Daily Donutgula'),authorId:actor.role==='Author'?actor.id:body.authorId||'', createdAt:now, updatedAt:now, viewCount:0, ...(body.status === 'Published' ? { publishedAt:now } : {}), ...(moderation?{moderationStatus:moderation.approved?'Approved':'Rejected',moderationReview:moderation.review,moderationViolations:moderation.violations,moderationChecks:moderation.checks,moderationModel:moderation.model,moderationReviewedAt:now}:{}) };
+    const data = { ...body, author:actor.role==='Author'?actor.name:(body.author || 'Daily Donutgula'),authorId:actor.role==='Author'?actor.id:body.authorId||'', createdAt:now, updatedAt:now, viewCount:0, ...(body.status === 'Published' ? { publishedAt:now } : {}), ...(moderation?moderationFields(moderation,now):{}) };
     await firestore(env, `articles/${id}`, { method:'PATCH', body:JSON.stringify({ fields:encodeFields(data) }) });
     await persistTerms(env, data);
-    await firestore(env, `audit_logs/${crypto.randomUUID()}`, { method:'PATCH', body:JSON.stringify({ fields:encodeFields({action:'article.created',articleId:id,createdAt:now}) }) });
+    await firestore(env, `audit_logs/${crypto.randomUUID()}`, { method:'PATCH', body:JSON.stringify({ fields:encodeFields({action:moderation&&!moderation.available?'article.created-without-policy-review':'article.created',articleId:id,review:moderation?.review||'',createdAt:now}) }) });
     return json({ data:{id,...data} },201);
   }
 
@@ -826,12 +840,12 @@ async function handle(request: Request, env: Env): Promise<Response> {
       let moderation:ModerationResult|undefined;
       if(body.status==='Published'){
         moderation=await moderateArticle(env,{...old,...body});
-        if(!moderation.approved)body={...body,status:'In Review'};
+        if(moderation.available&&!moderation.approved)body={...body,status:'In Review'};
       }
-      const data:Data = { ...old,...body,authorId:old.authorId||actor.id,updatedAt:now,...(body.status === 'Published' && old.status!=='Published' ? { publishedAt:now } : {}),...(moderation?{moderationStatus:moderation.approved?'Approved':'Rejected',moderationReview:moderation.review,moderationViolations:moderation.violations,moderationChecks:moderation.checks,moderationModel:moderation.model,moderationReviewedAt:now}:{}) };
+      const data:Data = { ...old,...body,authorId:old.authorId||actor.id,updatedAt:now,...(body.status === 'Published' && old.status!=='Published' ? { publishedAt:now } : {}),...(moderation?moderationFields(moderation,now):{}) };
       await firestore(env, `articles/${slugOrId}`, { method:'PATCH', body:JSON.stringify({ fields:encodeFields(data) }) });
       await persistTerms(env, data);
-      await firestore(env, `audit_logs/${crypto.randomUUID()}`, { method:'PATCH', body:JSON.stringify({ fields:encodeFields({action:old.status !== 'Published' && data.status === 'Published' ? 'article.published' : 'article.updated',articleId:slugOrId,createdAt:now}) }) });
+      await firestore(env, `audit_logs/${crypto.randomUUID()}`, { method:'PATCH', body:JSON.stringify({ fields:encodeFields({action:moderation&&!moderation.available&&data.status==='Published'?'article.published-without-policy-review':old.status !== 'Published' && data.status === 'Published' ? 'article.published' : 'article.updated',articleId:slugOrId,review:moderation?.review||'',createdAt:now}) }) });
       return json({ data:{id:slugOrId,...data} });
     }
   }

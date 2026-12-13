@@ -64,7 +64,7 @@ export default function AdminApp(){
       const response=await fetch(apiUrl(endpoint),{method:draft.id?'PUT':'POST',headers:{'content-type':'application/json','x-admin-key':key},body:JSON.stringify(articlePayload(draft))});
       const result:any=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||Object.values(result.fields||{}).join(' ')||'The article could not be saved.');
       const savedStatus=result.data?.status;
-      const message=savedStatus==='Published'?'Published successfully.':savedStatus==='In Review'?`Automatic policy review held the article in review: ${result.data?.moderationReview||'Review required.'}`:'Changes saved.';
+      const message=savedStatus==='Published'&&result.data?.moderationStatus==='Unavailable'?'Published without AI review. '+(result.data?.moderationReview||'The moderation service was unavailable.'):savedStatus==='Published'?'Published successfully.':savedStatus==='In Review'?`Automatic policy review held the article in review: ${result.data?.moderationReview||'Review required.'}`:'Changes saved.';
       setEditing(null);setView('articles');await refresh();setStatus(message);
     }catch(e){setError(e instanceof Error?e.message:'The article could not be saved.')}finally{setBusy(false)}
   }

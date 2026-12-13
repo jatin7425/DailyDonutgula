@@ -26,6 +26,7 @@ export default function PolicyReviewPanel({ article }: { article: ArticleRecord 
   const validReviewTime = reviewedAt && !Number.isNaN(reviewedAt.getTime()) ? reviewedAt : null;
   const updatedAt = article.updatedAt ? Date.parse(article.updatedAt) : Number.NaN;
   const reviewIsStale = Boolean(validReviewTime && Number.isFinite(updatedAt) && updatedAt > validReviewTime.getTime());
+  const reviewUnavailable = article.moderationStatus === 'Unavailable';
 
   return (
     <section className="policy-review-panel" aria-labelledby="policy-review-title">
@@ -36,7 +37,7 @@ export default function PolicyReviewPanel({ article }: { article: ArticleRecord 
         </div>
         {article.moderationStatus && (
           <span className={`policy-review-outcome ${article.moderationStatus === 'Approved' ? 'approved' : 'held'}`}>
-            {article.moderationStatus === 'Approved' ? 'Passed' : 'Held'}
+            {article.moderationStatus === 'Approved' ? 'Passed' : reviewUnavailable ? 'Unreviewed' : 'Held'}
           </span>
         )}
       </div>
@@ -51,6 +52,11 @@ export default function PolicyReviewPanel({ article }: { article: ArticleRecord 
       )}
 
       {reviewIsStale && <p className="policy-review-empty">This review predates the latest article edits. Publish again to review the current version.</p>}
+      {reviewUnavailable && (
+        <p className="policy-review-empty">
+          The moderation service was unavailable{article.moderationBypassed ? ', so this article was published without AI validation.' : '; no AI validation was completed.'}
+        </p>
+      )}
       {article.moderationReview && <p className="policy-review-summary">{article.moderationReview}</p>}
 
       {checks.length > 0 ? (
@@ -65,12 +71,12 @@ export default function PolicyReviewPanel({ article }: { article: ArticleRecord 
             </li>
           ))}
         </ul>
-      ) : article.moderationReviewedAt ? (
+      ) : article.moderationReviewedAt && !reviewUnavailable ? (
         <p className="policy-review-empty">Detailed policy checks are unavailable for this review. Run a new review to see the checklist.</p>
       ) : null}
 
       <p className="policy-review-disclaimer">
-        AI assessment only: “clear” means no concern was detected in the supplied text. “Unassessed” means the model did not return a detailed result and does not by itself block publication. This is not legal advice or independent fact-checking.
+        AI assessment only: “clear” means no concern was detected in the supplied text. “Unassessed” does not by itself block publication. If the moderation service is unavailable, publication proceeds without AI validation; this is not legal advice or independent fact-checking.
       </p>
     </section>
   );
