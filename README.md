@@ -88,6 +88,8 @@ Reader analytics use a random first-party tab session ID in `sessionStorage`, th
 
 The API enforces role permissions server-side. Authors can only access their own articles and save drafts or submit for review. Editors can manage and publish content. Admins can manage content and non-administrator team accounts. The bootstrap Super Admin can manage all roles. Important content and account changes create audit log records.
 
+Publishing runs an AI policy review. The article editor stores and displays the review timestamp, model, short summary, and a checklist of policy outcomes. A flagged or uncertain check holds the article in review; “clear” means no concern was detected in the supplied text and is not legal advice or independent fact-checking.
+
 ## Deployment
 
 1. Configure Firestore, publish `firestore.rules` and `firestore.indexes.json`. The rules deny all direct client access; only the API Worker service account accesses Firestore. Collections are created as documents are added.
