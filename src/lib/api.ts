@@ -1,8 +1,7 @@
 import type { Article, Section, Status } from '@/lib/content';
 import { defaultSiteSettings, mergeSiteSettings, type SiteSettings } from '@/lib/site-settings';
 
-export type ModerationCheck = { id:string; status:'clear'|'flag'|'uncertain'; explanation:string };
-export type ArticleRecord = Article & { status: Status; coverImageUrl?: string; coverImageAlt?: string; publishedAt?: string; createdAt?: string; updatedAt?: string; viewCount?: number; authorId?: string; moderationStatus?:'Approved'|'Rejected'|'Unavailable'; moderationBypassed?:boolean; moderationReview?:string; moderationViolations?:string[]; moderationChecks?:ModerationCheck[]; moderationModel?:string; moderationReviewedAt?:string };
+export type ArticleRecord = Article & { status: Status; coverImageUrl?: string; coverImageAlt?: string; publishedAt?: string; createdAt?: string; updatedAt?: string; viewCount?: number; authorId?: string };
 export type ApiFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '');
 export const hasArticleApi = Boolean(API_URL);

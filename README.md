@@ -62,13 +62,9 @@ API Worker configuration:
 | `FIREBASE_PROJECT_ID` | Wrangler variable | Firestore project identifier. |
 | `ALLOWED_ORIGIN` | Wrangler variable | Comma-separated allowlist of browser origins, including the deployed Cloudflare Workers site origin. |
 | `MCP_PUBLIC_URL` | Wrangler variable | Canonical API Worker origin; OAuth issuer, MCP resource, and endpoints are derived from it. |
-| `LITELLM_API_URL` | Wrangler variable | LiteLLM chat-completions endpoint used for automatic publication review. |
-| `LITELLM_MODEL` | Wrangler variable | Model ID sent to the moderation pipeline (default: `gemini-3.5-flash`). |
-| `LITELLM_PROVIDER_POOL` | Wrangler variable | Provider pool passed as the gateway's `model_name` query parameter (default: `gemini`). |
 | `OAUTH_KV` | KV namespace binding | OAuth client registrations, grants, and tokens. |
 | `FIREBASE_SERVICE_ACCOUNT` | Worker secret | Google service account JSON used only by the API Worker. |
 | `ADMIN_API_KEY` | Worker secret | Bootstrap Super Admin access key. |
-| `LITELLM_API_KEY` | Worker secret | Raw bearer master key for the LiteLLM gateway, used only by the API Worker. |
 
 The API key is sent in the `x-admin-key` header and held in browser `sessionStorage` for the current tab session. This is a lightweight editorial access mechanism, not user identity management or Firebase Authentication. Distribute team keys privately and rotate them if exposed. Cloudflare Worker secrets must never be prefixed with `NEXT_PUBLIC_`.
 
@@ -89,14 +85,14 @@ Reader analytics use a random first-party tab session ID in `sessionStorage`, th
 
 The API enforces role permissions server-side. Authors can only access their own articles and save drafts or submit for review. Editors can manage and publish content. Admins can manage content and non-administrator team accounts. The bootstrap Super Admin can manage all roles. Important content and account changes create audit log records.
 
-Publishing runs an AI policy review. The article editor stores and displays the review timestamp, model, short summary, and a checklist of policy outcomes. Explicitly flagged checks hold the article in review; uncertain or missing detail is shown as unassessed and does not by itself block publication. If the moderation service is unavailable or returns an invalid response (including gateway authentication errors), publishing fails open: the article is published without AI validation, clearly marked “Unreviewed,” and recorded in the audit log. This is an intentional availability-over-safety tradeoff; verify published content manually while the moderation service is down. “Clear” means no concern was detected in the supplied text, not legal advice or independent fact-checking.
+Publishing does not run LLM evaluation or automated policy checks. Editors with publishing permission publish directly; authors can submit articles for editorial review.
 
 ## Deployment
 
 1. Configure Firestore, publish `firestore.rules` and `firestore.indexes.json`. The rules deny all direct client access; only the API Worker service account accesses Firestore. Collections are created as documents are added.
    To publish the checked-in Firestore indexes, sign in with a Google account that can manage this project and run `npx firebase-tools deploy --only firestore:indexes --project YOUR_FIREBASE_PROJECT_ID`.
 2. Create the `daily-gemini-media` R2 bucket and `daily-gemini-newsletter` D1 database. Set the D1 ID and production API Worker values in `worker/wrangler.toml`.
-3. Add `FIREBASE_SERVICE_ACCOUNT`, `ADMIN_API_KEY`, and the gateway's raw `MASTER_KEY` as the `LITELLM_API_KEY` Worker secret. Set `FIREBASE_PROJECT_ID`, `MCP_PUBLIC_URL` (the canonical HTTPS origin of the API Worker), `LITELLM_API_URL`, `LITELLM_MODEL`, `LITELLM_PROVIDER_POOL`, and production `ALLOWED_ORIGIN`. The OAuth issuer, MCP resource, and endpoints are derived from `MCP_PUBLIC_URL`; MCP clients can use OAuth Client ID Metadata Documents or dynamic client registration. The app's own authorization page validates workspace keys and preserves user-specific MCP permissions. Do not derive the issuer from an untrusted request host. Create and bind the `OAUTH_KV` namespace, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
+3. Add `FIREBASE_SERVICE_ACCOUNT` and `ADMIN_API_KEY` as Worker secrets. Set `FIREBASE_PROJECT_ID`, `MCP_PUBLIC_URL` (the canonical HTTPS origin of the API Worker), and production `ALLOWED_ORIGIN`. The OAuth issuer, MCP resource, and endpoints are derived from `MCP_PUBLIC_URL`; MCP clients can use OAuth Client ID Metadata Documents or dynamic client registration. The app's own authorization page validates workspace keys and preserves user-specific MCP permissions. Do not derive the issuer from an untrusted request host. Create and bind the `OAUTH_KV` namespace, apply all D1 migrations remotely, and deploy with `npm run deploy:api`.
 4. Replace the sample API hostname in `wrangler.toml` with the deployed API Worker URL, then deploy the Next.js site with `npm run deploy`. The deploy script sets the production site and API URLs explicitly so local `.env.local` values cannot be bundled into the browser.
 5. Sign into `/jatin-admin` with the bootstrap key, then issue individual team keys. The workspace never creates Firebase Authentication accounts or emails keys.
 
