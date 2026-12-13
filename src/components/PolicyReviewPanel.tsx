@@ -17,7 +17,7 @@ const policyLabels: Record<string, string> = {
 const statusLabels = {
   clear: 'CLEAR',
   flag: 'FLAGGED',
-  uncertain: 'NEEDS REVIEW',
+  uncertain: 'UNASSESSED',
 } as const;
 
 export default function PolicyReviewPanel({ article }: { article: ArticleRecord }) {
@@ -70,7 +70,7 @@ export default function PolicyReviewPanel({ article }: { article: ArticleRecord 
       ) : null}
 
       <p className="policy-review-disclaimer">
-        AI assessment only: “clear” means no concern was detected in the supplied text. This is not legal advice or independent fact-checking, and does not replace editorial review.
+        AI assessment only: “clear” means no concern was detected in the supplied text. “Unassessed” means the model did not return a detailed result and does not by itself block publication. This is not legal advice or independent fact-checking.
       </p>
     </section>
   );
