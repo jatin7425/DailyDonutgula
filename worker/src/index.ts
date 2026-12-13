@@ -13,6 +13,7 @@ export interface Env {
   LITELLM_API_URL?: string;
   LITELLM_API_KEY?: string;
   LITELLM_MODEL?: string;
+  LITELLM_PROVIDER_POOL?: string;
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   MEDIA: R2Bucket;
@@ -297,9 +298,10 @@ function isModerationPolicyId(value: unknown): value is ModerationPolicyId {
 
 async function moderateArticle(env: Env, article: Data): Promise<ModerationResult> {
   const model = env.LITELLM_MODEL || 'gemini-3.5-flash';
+  const providerPool = env.LITELLM_PROVIDER_POOL || 'gemini';
   const baseUrl = env.LITELLM_API_URL || 'https://lite-llm-js.vercel.app/v1/chat/completions';
   const url = new URL(baseUrl);
-  if (!url.searchParams.has('model_name')) url.searchParams.set('model_name', model);
+  url.searchParams.set('model_name', providerPool);
 
   if (!env.LITELLM_API_KEY) {
     return { approved:false, review:'Automatic publication review could not run because the moderation service is not configured.', violations:['moderation-service-not-configured'], checks:[], model };
@@ -346,7 +348,10 @@ ${content}`;
       }),
     });
     if (!response.ok) {
-      return { approved:false, review:`Automatic publication review failed with moderation service status ${response.status}.`, violations:['moderation-service-error'], checks:[], model };
+      const review = response.status === 401 || response.status === 403
+        ? `The moderation gateway rejected its bearer key (HTTP ${response.status}). Verify LITELLM_API_KEY is the gateway master key and that the "${providerPool}" pool is enabled.`
+        : `Automatic publication review failed with moderation service status ${response.status}.`;
+      return { approved:false, review, violations:['moderation-service-error'], checks:[], model };
     }
     const result = await response.json() as { choices?: Array<{ message?: { content?: unknown } }> };
     const raw = result.choices?.[0]?.message?.content;
