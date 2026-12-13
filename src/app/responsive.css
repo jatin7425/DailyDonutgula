@@ -217,6 +217,16 @@
 }
 
 @media(max-width:650px) {
+  .article-community-actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .community-action {
+    justify-content: center;
+    padding-inline: 6px;
+  }
+
   .comment-form-footer {
     align-items: flex-start;
     flex-direction: column;
